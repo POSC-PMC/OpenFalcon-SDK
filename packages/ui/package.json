@@ -12,10 +12,13 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "dependencies": {
-    "@openfalcon/types": "workspace:*",
-    "@openfalcon/sdk": "workspace:*"
+    "@material/material-color-utilities": "^0.4.0",
+    "@openfalcon/sdk": "workspace:*",
+    "@openfalcon/types": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

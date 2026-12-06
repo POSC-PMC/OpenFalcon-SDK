@@ -8,8 +8,8 @@ Official TypeScript SDK, pure-black Strip-UI library, Vite `.vue` SFC compiler, 
 | :--- | :--- |
 | `@openfalcon/types` | TypeScript declarations for OpenFalcon runtime capabilities, virtual storage URIs (`app://`, `data://`, `tmp://`, `shared://`), `manifest.json` v2 schema, and native C modules. |
 | `@openfalcon/sdk` | Unified Promise-based APIs (`runtime`, `fs`, `kv` + `definePageState` across 128 MB Lite / 1 GB Pro tiers, `net`, `ai`, `device`, `defineApp`, `definePage`). |
-| `@openfalcon/ui` | Pure-black (`#000000`) strip-display design tokens and components (`StripPage`, `StripTopBar`, `StripCard`, `StripButton`, `StripPill`, `StripScroller`) built around height-normalized `240spx` units. |
-| `@openfalcon/vite-plugin` | Compiles `.vue` Single-File Components (`<template>` + `<script lang="ts">` + `<style>`) with strip-Flexbox CSS linting, injects the prebuilt `BC_VERSION=1` stock fallback stub (`请先安装 OpenFalcon`), and packages universal `.amr` archives. |
+| `@openfalcon/ui` | Material Design 3 Pure-Black (`#000000`) strip-display component library (`MdScaffold`, `MdNavRail`, `MdTopAppBar`, `MdCard`, `MdButton`, `MdIconButton`, `MdChip`, `MdSwitch`, `MdListItem`, `MdLinearProgress`, `MdDivider`, `MdScroller`, `MdIcon`) powered by Google's `@material/material-color-utilities` HCT dynamic color engine and `240spx` units. |
+| `@openfalcon/vite-plugin` | Compiles `.vue` Single-File Components (`<template>` + `<script lang="ts">` + `<style>`), extracts on-demand Google Material Symbols into `assets/md-icons/`, tree-shakes HCT color math, injects the `BC_VERSION=1` stock fallback stub (`请先安装 OpenFalcon`), and packages universal `.amr` archives. |
 | `@openfalcon/cli` (`falcon`) | Multi-device simulator launcher (`r3` `640×172`, `x3s` `800×254`, `x7pro` `936×280`, `p5` `960×280`), `.amr` builder, and UI capture/touch inspection helper. |
 | `templates/starter-strip-app` | Starter application written with TypeScript, `.vue` SFCs, `spx` responsive layout, `@openfalcon/sdk`, and `@openfalcon/ui`. |
 

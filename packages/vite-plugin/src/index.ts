@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as path from "node:path";
 import type { AppManifest } from "@openfalcon/types";
 import type { Plugin, ResolvedConfig } from "vite";
+import { extractAndEmitMaterialIcons } from "./md-icons.js";
 import { packDirectoryToAmr } from "./pack-amr.js";
 import { compileOpenFalconSfc } from "./sfc.js";
 import {
@@ -11,6 +13,7 @@ import {
   encodeQuickJsV1EvalModule,
 } from "./stub-bc-v1.js";
 
+export { extractAndEmitMaterialIcons, normalizeMdIconName } from "./md-icons.js";
 export { packDirectoryToAmr } from "./pack-amr.js";
 export { compileOpenFalconSfc, parseStripCssToStyleMap } from "./sfc.js";
 export {
@@ -76,6 +79,8 @@ export interface OpenFalconPluginOptions {
   emitAmr?: boolean;
   /** Minimum OpenFalcon API level written to `manifest.json` (default: `1`). */
   minApiLevel?: number;
+  /** Additional Material Symbol names to pre-bundle into `assets/md-icons/`. */
+  icons?: string[];
 }
 
 function copyDirRecursive(src: string, dest: string) {
@@ -92,10 +97,45 @@ function copyDirRecursive(src: string, dest: string) {
 export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
   let resolvedConfig: ResolvedConfig;
   let rootDir = process.cwd();
+  let mcuDir: string | null = null;
+  const seenSourceChunks: string[] = [];
 
   return {
     name: "vite-plugin-openfalcon",
     enforce: "pre",
+
+    buildStart() {
+      seenSourceChunks.length = 0;
+    },
+
+    resolveId(source, importer) {
+      if (source === "@material/material-color-utilities" && importer && !importer.startsWith("\0")) {
+        try {
+          const req = createRequire(importer.split("?")[0]);
+          mcuDir = path.dirname(req.resolve("@material/material-color-utilities"));
+          return "\0virtual:openfalcon-mcu-lite";
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
+
+    load(id) {
+      if (id === "\0virtual:openfalcon-mcu-lite" && mcuDir) {
+        const pCore = path.join(mcuDir, "palettes/core_palette.js").replace(/\\/g, "/");
+        const pHct = path.join(mcuDir, "hct/hct.js").replace(/\\/g, "/");
+        const pTonal = path.join(mcuDir, "palettes/tonal_palette.js").replace(/\\/g, "/");
+        const pStr = path.join(mcuDir, "utils/string_utils.js").replace(/\\/g, "/");
+        return [
+          `export { CorePalette } from "${pCore}";`,
+          `export { Hct } from "${pHct}";`,
+          `export { TonalPalette } from "${pTonal}";`,
+          `export { argbFromHex, hexFromArgb } from "${pStr}";`,
+        ].join("\n");
+      }
+      return null;
+    },
 
     config(userConfig) {
       rootDir = userConfig.root ? path.resolve(userConfig.root) : process.cwd();
@@ -120,6 +160,9 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
           },
           rollupOptions: {
             external: (id) => NATIVE_EXTERNAL_MODULES.has(id),
+            treeshake: {
+              moduleSideEffects: (id) => !id.includes("material-color-utilities"),
+            },
             output: {
               inlineDynamicImports: true,
             },
@@ -134,8 +177,12 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
 
     transform(code, id) {
       const cleanId = id.split("?")[0];
+      if (!cleanId.includes("node_modules")) {
+        seenSourceChunks.push(code);
+      }
       if (!cleanId.endsWith(".vue")) return null;
       const { code: compiledCode, warnings } = compileOpenFalconSfc(code, path.relative(rootDir, cleanId));
+      seenSourceChunks.push(compiledCode);
       for (const w of warnings) {
         this.warn(w);
       }
@@ -166,8 +213,18 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
       fs.mkdirSync(outDir, { recursive: true });
       fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(mergedManifest, null, 2) + "\n");
 
-      // Copy optional static assets directory (`assets/` or `public_assets/`) and root icon
+      // Copy optional static assets directory (`assets/`) and extract referenced Material Symbols
       copyDirRecursive(path.join(rootDir, "assets"), path.join(outDir, "assets"));
+      const builtEntryPath = path.join(outDir, "of_app", "app.js");
+      if (fs.existsSync(builtEntryPath)) {
+        seenSourceChunks.push(fs.readFileSync(builtEntryPath, "utf8"));
+      }
+      const iconCount = extractAndEmitMaterialIcons(seenSourceChunks, outDir, options.icons ?? []);
+      if (iconCount > 0) {
+        resolvedConfig.logger.info(
+          `\x1b[36m[openfalcon:icons]\x1b[0m Emitted ${iconCount} Material Symbol icon set(s) into assets/md-icons/`
+        );
+      }
       if (mergedManifest.icon) {
         const iconSrc = path.join(rootDir, mergedManifest.icon);
         const iconDst = path.join(outDir, mergedManifest.icon);
