@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT
+import type { BatteryStatus, GripHand, InstalledAppSummary, WifiStatus } from "@openfalcon/types";
+import { getNativeModule } from "./native.js";
+import { hasCapability } from "./runtime.js";
+
+export function toast(message: string, duration = 2200): void {
+  globalThis.$falcon?.toast?.({ message, duration });
+}
+
+export function navTo(page: string, query?: Record<string, unknown>): void {
+  globalThis.$falcon?.navTo?.({ url: page, query });
+}
+
+export function redirectTo(page: string, query?: Record<string, unknown>): void {
+  globalThis.$falcon?.redirectTo?.({ url: page, query });
+}
+
+export function navigateBack(): void {
+  globalThis.$falcon?.finish?.();
+}
+
+export function exitApp(): void {
+  if (globalThis.$falcon?.closeApp) {
+    globalThis.$falcon.closeApp(globalThis.$falcon.$appid);
+  } else {
+    globalThis.$falcon?.finish?.();
+  }
+}
+
+export function launchMiniApp(appId: string, page = "index"): void {
+  const pm = getNativeModule("pm");
+  if (pm?.startApp) {
+    pm.startApp(appId, page);
+  } else {
+    globalThis.$falcon?.navTo?.(`falcon://${appId}/${page}`);
+  }
+}
+
+export function getInstalledApps(): InstalledAppSummary[] {
+  const pm = getNativeModule("pm");
+  const list = pm?.getInstalledPackages?.();
+  return Array.isArray(list) ? list : [];
+}
+
+export function getBatteryStatus(): BatteryStatus {
+  const bat = getNativeModule("batteryInfo");
+  const info = bat?.getBatteryInfo?.() ?? bat?.getInfo?.();
+  return {
+    level: typeof info?.level === "number" ? info.level : 100,
+    charging: Boolean(info?.charging ?? info?.isCharging),
+  };
+}
+
+export function getWifiStatus(): WifiStatus {
+  const wifi = getNativeModule("wifi");
+  const st = wifi?.getStatus?.();
+  return {
+    enabled: st?.enabled !== false,
+    connected: Boolean(st?.connected),
+    ssid: typeof st?.ssid === "string" ? st.ssid : "",
+    ip: typeof st?.ip === "string" ? st.ip : undefined,
+    rssi: typeof st?.rssi === "number" ? st.rssi : undefined,
+  };
+}
+
+export function getVolume(): number {
+  const vol = getNativeModule("volume");
+  const v = vol?.getVolume?.();
+  if (typeof v === "number") return v;
+  if (typeof v?.volume === "number") return v.volume;
+  return 50;
+}
+
+export function setVolume(percent: number): void {
+  const vol = getNativeModule("volume");
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  vol?.setVolume?.(clamped);
+}
+
+export function getBrightness(): number {
+  const br = getNativeModule("brightness") ?? getNativeModule("global");
+  const v = br?.getBrightness?.();
+  if (typeof v === "number") return v;
+  if (typeof v?.value === "number") return v.value;
+  return 60;
+}
+
+export function setBrightness(percent: number): void {
+  const br = getNativeModule("brightness") ?? getNativeModule("global");
+  const clamped = Math.max(1, Math.min(100, Math.round(percent)));
+  br?.setBrightness?.(clamped);
+}
+
+export function getGripHand(): GripHand {
+  if (!hasCapability("hand.left")) return "right";
+  const g = getNativeModule("global") ?? getNativeModule("systemInfo");
+  const h = g?.getGripHand?.();
+  return h === "left" ? "left" : "right";
+}
+
+export function setGripHand(hand: GripHand): boolean {
+  if (!hasCapability("hand.left")) return false;
+  const g = getNativeModule("global") ?? getNativeModule("systemInfo");
+  if (g?.setGripHand) {
+    g.setGripHand(hand);
+    return true;
+  }
+  return false;
+}
