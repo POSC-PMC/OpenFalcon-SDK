@@ -124,8 +124,8 @@ export function buildStockFallbackAppScript(appName: string): string {
     name: "OpenFalconGuard",
     style: {
       root: {
-        width: "100%",
-        height: "100%",
+        width: "100vw",
+        height: "100vh",
         backgroundColor: "#000000",
         justifyContent: "center",
         alignItems: "center",
@@ -187,32 +187,28 @@ export function buildStockFallbackAppScript(appName: string): string {
     },
     render: function(h) {
       var self = this;
-      return h("div", { staticClass: "root" }, [
-        h("div", { staticClass: "card" }, [
-          h("text", { staticClass: "title" }, [title]),
-          h("text", { staticClass: "sub" }, [detail]),
-          h("div", { staticClass: "btn", on: { click: function() { self.exitToHome(); } } }, [
-            h("text", { staticClass: "btnTxt" }, ["返回桌面"])
+      var S = self.$options.style;
+      return h("div", { staticClass: ["root"], style: S.root }, [
+        h("div", { staticClass: ["card"], style: S.card }, [
+          h("text", { staticClass: ["title"], style: S.title }, [title]),
+          h("text", { staticClass: ["sub"], style: S.sub }, [detail]),
+          h("div", { staticClass: ["btn"], style: S.btn, on: { click: function() { self.exitToHome(); } } }, [
+            h("text", { staticClass: ["btnTxt"], style: S.btnTxt }, ["返回桌面"])
           ])
         ])
       ]);
     }
   };
 
-  function StubApp() {
-    if (g.$falcon && g.$falcon.App) {
-      g.$falcon.App.apply(this, arguments);
-    }
-  }
-  if (g.$falcon && g.$falcon.App) {
-    StubApp.prototype = Object.create(g.$falcon.App.prototype);
-    StubApp.prototype.constructor = StubApp;
-  }
+  var BaseApp = (g.$falcon && g.$falcon.App) ? g.$falcon.App : (class {});
+  class StubApp extends BaseApp {}
   StubApp.meta = {
     name: ${safeAppName},
     version: "1.0.0",
     isSingleJsBundle: true,
-    pages: ["index"]
+    pages: {
+      index: "index"
+    }
   };
   if (g.$falcon) {
     g.$falcon.__AppClazz = StubApp;
