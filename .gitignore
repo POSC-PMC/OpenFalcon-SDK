@@ -4,3 +4,8 @@ dist/
 *.tsbuildinfo
 .DS_Store
 *.log
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+flutter/templates/**/pubspec.lock

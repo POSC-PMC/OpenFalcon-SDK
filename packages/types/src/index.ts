@@ -25,7 +25,8 @@ export type KnownCapability =
   | "background.multiTask"
   | "display.32bpp"
   | "ui.webview"
-  | "wasm";
+  | "wasm"
+  | "runtime.flutter.v1";
 
 export type DeviceCapability = KnownCapability | (string & {});
 
@@ -58,6 +59,7 @@ export interface RuntimeInfo {
 }
 
 export interface OpenFalconManifestConfig {
+  runtime?: "quickjs" | "flutter-v1";
   entry?: string;
   minApiLevel?: number;
   scaleMode?: ScaleMode;
