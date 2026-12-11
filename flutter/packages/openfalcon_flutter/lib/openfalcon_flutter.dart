@@ -186,6 +186,38 @@ class OpenFalcon {
     });
   }
 
+  static Future<double> getVolume() async {
+    _ensureHandler();
+    final res = await _channel.invokeMethod<dynamic>('audio.getVolume');
+    if (res is Map) {
+      final level = res['level'];
+      if (level is num && level.isFinite) {
+        return level.toDouble().clamp(0.0, 1.0);
+      }
+      final pct = res['percent'];
+      if (pct is num && pct.isFinite) {
+        return (pct.toDouble() / 100.0).clamp(0.0, 1.0);
+      }
+    }
+    return 0.6;
+  }
+
+  static Future<double> setVolume(double level) async {
+    _ensureHandler();
+    final clamped = level.isFinite ? level.clamp(0.0, 1.0) : 0.6;
+    final res = await _channel.invokeMethod<dynamic>(
+      'audio.setVolume',
+      <String, dynamic>{
+        'percent': (clamped * 100.0).round(),
+        'level': clamped,
+      },
+    );
+    if (res is Map && res['level'] is num) {
+      return (res['level'] as num).toDouble().clamp(0.0, 1.0);
+    }
+    return clamped;
+  }
+
   /// Resolve virtual URIs (`app://`, `data://`, `tmp://`, `shared://`) to host filesystem paths.
   static String resolveUri(String uri, {OpenFalconDirs? dirs}) {
     String baseApp = dirs?.app ?? Platform.environment['OPENFALCON_DIR_APP'] ?? '';
