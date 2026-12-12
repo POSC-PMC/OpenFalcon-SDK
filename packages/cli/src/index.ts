@@ -80,6 +80,20 @@ export const DEVICE_PRESETS: Record<string, SimulatorDevicePreset> = {
     maxIdleBackgroundApps: 4,
     imageCacheMaxMB: 32,
   },
+  x6pro: {
+    id: "x6pro",
+    boardId: "youdao-x6pro",
+    platformId: "melon_platform",
+    shortModel: "Youdao X6 Pro",
+    deviceModel: "Youdao Dictionary Pen X6 Pro (1GB RK3562)",
+    width: 960,
+    height: 266,
+    tier: "pro",
+    supportsLeftHandMode: true,
+    jsHeapLimitMB: 96,
+    maxIdleBackgroundApps: 4,
+    imageCacheMaxMB: 32,
+  },
 };
 
 function sendControlSocket(socketPath: string, uri: string, payload: Record<string, unknown> = {}): Promise<string> {
@@ -140,7 +154,7 @@ Commands:
   profiles                            List built-in dictionary pen hardware presets
   build [--cwd <dir>]                 Compile .vue/TS project and package dual-entry .amr
   pack <dir> [out.amr]                Package an unpacked MiniApp directory into .amr
-  dev [--cwd <dir>] [--profile <id>]  Launch Host simulator with live-reload (r3 | x3s | x7pro | p5)
+  dev [--cwd <dir>] [--profile <id>]  Launch Host simulator with live-reload (r3 | x3s | x7pro | p5 | x6pro)
   inspect <subcmd> [args...]          Control running simulator via Unix socket:
                                         ps | memoryUsage | capture [out.png] | tap <x> <y> |
                                         swipe <x1> <y1> <x2> <y2> | grip [left|right]
