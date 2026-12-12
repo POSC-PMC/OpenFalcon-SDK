@@ -251,6 +251,75 @@ export interface AsrLevelEvent {
   level?: number;
 }
 
+export type AudioOutputKind = "speaker" | "bluetooth_a2dp" | "usb_digital" | "analog_headset";
+
+export interface AudioRouteInfo {
+  kind: AudioOutputKind;
+  deviceName: string;
+  btMac?: string;
+  btConnected: boolean;
+  manualSpeakerOverride: boolean;
+}
+
+export type MediaControlAction = "play" | "pause" | "toggle" | "next" | "previous" | "stop" | "seek";
+
+export interface MediaSessionMetadata {
+  title?: string;
+  artist?: string;
+  coverUri?: string;
+  durationMs?: number;
+  positionMs?: number;
+  rate?: number;
+  playing?: boolean;
+  paused?: boolean;
+  capabilitiesMask?: number;
+}
+
+export interface MediaSessionState extends MediaSessionMetadata {
+  active: boolean;
+  appId: string;
+  appName: string;
+  explicitSdk: boolean;
+}
+
+export interface NotificationPostOptions {
+  tag?: string;
+  title: string;
+  body?: string;
+  actionUrl?: string;
+  priority?: "low" | "default" | "high" | number;
+  ongoing?: boolean;
+  headsUp?: boolean;
+}
+
+export interface NotificationItem {
+  id: number;
+  appId: string;
+  appName: string;
+  tag: string;
+  title: string;
+  body: string;
+  actionUrl: string;
+  priority: number;
+  ongoing: boolean;
+  read: boolean;
+  timestampMs: number;
+}
+
+export interface SystemSnapshot {
+  timeStr: string;
+  dateStr: string;
+  battery: BatteryStatus;
+  wifi: WifiStatus;
+  audioRoute: AudioRouteInfo;
+  volume: number;
+  brightness: number;
+  gripHand: GripHand;
+  shellMode: "openfalcon" | "stock";
+  unreadNotifications: number;
+  mediaSession: MediaSessionState;
+}
+
 export interface OpenFalconGlobalRuntime {
   engine: string;
   version: string;

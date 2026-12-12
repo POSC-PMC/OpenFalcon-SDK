@@ -7,5 +7,7 @@ export * from "./kv.js";
 export * from "./net.js";
 export * from "./ai.js";
 export * from "./device.js";
+export * from "./media.js";
+export * from "./notification.js";
 export * from "./app.js";
 export { getNativeModule } from "./native.js";

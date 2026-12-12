@@ -102,6 +102,39 @@ class OpenFalconAidEvent {
   const OpenFalconAidEvent(this.type, this.data);
 }
 
+class OpenFalconAudioRoute {
+  final String kind;
+  final String deviceName;
+  final String btMac;
+  final bool btConnected;
+  final bool manualSpeakerOverride;
+
+  const OpenFalconAudioRoute({
+    required this.kind,
+    required this.deviceName,
+    this.btMac = '',
+    this.btConnected = false,
+    this.manualSpeakerOverride = false,
+  });
+
+  factory OpenFalconAudioRoute.fromJson(Map<String, dynamic> json) {
+    return OpenFalconAudioRoute(
+      kind: (json['kind'] ?? 'speaker').toString(),
+      deviceName: (json['deviceName'] ?? '扬声器').toString(),
+      btMac: (json['btMac'] ?? '').toString(),
+      btConnected: json['btConnected'] == true,
+      manualSpeakerOverride: json['manualSpeakerOverride'] == true,
+    );
+  }
+}
+
+class OpenFalconMediaActionEvent {
+  final String action;
+  final int seekMs;
+
+  const OpenFalconMediaActionEvent(this.action, this.seekMs);
+}
+
 class OpenFalcon {
   OpenFalcon._();
 
@@ -132,6 +165,16 @@ class OpenFalcon {
   static Stream<OpenFalconAidEvent> get onAidEvent {
     _ensureHandler();
     return _aidCtrl.stream;
+  }
+
+  static Stream<OpenFalconMediaActionEvent> get onMediaAction {
+    _ensureHandler();
+    return _aidCtrl.stream
+        .where((e) => e.type == 'media_action')
+        .map((e) => OpenFalconMediaActionEvent(
+              (e.data['action'] ?? 'toggle').toString(),
+              (e.data['seekMs'] as num?)?.toInt() ?? 0,
+            ));
   }
 
   static Future<OpenFalconDeviceInfo> getDeviceInfo() async {
@@ -216,6 +259,95 @@ class OpenFalcon {
       return (res['level'] as num).toDouble().clamp(0.0, 1.0);
     }
     return clamped;
+  }
+
+  static Future<OpenFalconAudioRoute> getAudioRoute() async {
+    _ensureHandler();
+    final res = await _channel.invokeMethod<dynamic>('audio.getRoute');
+    if (res is Map) {
+      return OpenFalconAudioRoute.fromJson(
+        res.map((k, v) => MapEntry(k.toString(), v)),
+      );
+    }
+    return const OpenFalconAudioRoute(kind: 'speaker', deviceName: '扬声器');
+  }
+
+  static Future<bool> setManualSpeakerOverride(bool forceSpeaker) async {
+    _ensureHandler();
+    final res = await _channel.invokeMethod<dynamic>(
+      'audio.setManualSpeaker',
+      <String, dynamic>{'force': forceSpeaker},
+    );
+    return res is Map && res['ok'] == true;
+  }
+
+  static Future<void> updateMediaSession({
+    String? title,
+    String? artist,
+    String? coverUri,
+    int? durationMs,
+    int? positionMs,
+    double? rate,
+    bool? playing,
+    bool? paused,
+    int? capabilitiesMask,
+  }) async {
+    _ensureHandler();
+    final args = <String, dynamic>{};
+    if (title != null) args['title'] = title;
+    if (artist != null) args['artist'] = artist;
+    if (coverUri != null) args['coverUri'] = coverUri;
+    if (durationMs != null) args['durationMs'] = durationMs;
+    if (positionMs != null) args['positionMs'] = positionMs;
+    if (rate != null) args['rate'] = rate;
+    if (playing != null) args['playing'] = playing;
+    if (paused != null) args['paused'] = paused;
+    if (capabilitiesMask != null) args['capabilitiesMask'] = capabilitiesMask;
+    await _channel.invokeMethod<dynamic>('media.updateSession', args);
+  }
+
+  static Future<void> clearMediaSession() async {
+    _ensureHandler();
+    await _channel.invokeMethod<dynamic>('media.clearSession');
+  }
+
+  static Future<int> postNotification({
+    required String title,
+    String body = '',
+    String tag = '',
+    String appName = '',
+    String actionUrl = '',
+    int priority = 1,
+    bool ongoing = false,
+    bool headsUp = true,
+  }) async {
+    _ensureHandler();
+    final res = await _channel.invokeMethod<dynamic>(
+      'notification.post',
+      <String, dynamic>{
+        'title': title,
+        'body': body,
+        'tag': tag,
+        'appName': appName,
+        'actionUrl': actionUrl,
+        'priority': priority,
+        'ongoing': ongoing,
+        'headsUp': headsUp,
+      },
+    );
+    if (res is Map && res['id'] is num) {
+      return (res['id'] as num).toInt();
+    }
+    return 0;
+  }
+
+  static Future<bool> dismissNotification(int id) async {
+    _ensureHandler();
+    final res = await _channel.invokeMethod<dynamic>(
+      'notification.dismiss',
+      <String, dynamic>{'id': id},
+    );
+    return res is Map && res['ok'] == true;
   }
 
   /// Resolve virtual URIs (`app://`, `data://`, `tmp://`, `shared://`) to host filesystem paths.

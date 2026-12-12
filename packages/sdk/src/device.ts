@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MIT
-import type { BatteryStatus, GripHand, InstalledAppSummary, WifiStatus } from "@openfalcon/types";
+import type {
+  AudioRouteInfo,
+  BatteryStatus,
+  GripHand,
+  InstalledAppSummary,
+  SystemSnapshot,
+  WifiStatus,
+} from "@openfalcon/types";
 import { getNativeModule } from "./native.js";
 import { hasCapability } from "./runtime.js";
 
@@ -105,5 +112,32 @@ export function setGripHand(hand: GripHand): boolean {
     g.setGripHand(hand);
     return true;
   }
+  const ofMod = getNativeModule("openfalcon");
+  if (ofMod?.setGripHand) {
+    ofMod.setGripHand(hand);
+    return true;
+  }
   return false;
+}
+
+export function getSystemSnapshot(): SystemSnapshot | null {
+  const ofMod = getNativeModule("openfalcon");
+  const s = ofMod?.getSystemSnapshot?.();
+  return s && typeof s === "object" ? (s as SystemSnapshot) : null;
+}
+
+export function getAudioRoute(): AudioRouteInfo {
+  const s = getSystemSnapshot();
+  if (s?.audioRoute) return s.audioRoute;
+  return {
+    kind: "speaker",
+    deviceName: "扬声器",
+    btConnected: false,
+    manualSpeakerOverride: false,
+  };
+}
+
+export function setManualSpeakerOverride(forceSpeaker: boolean): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.setManualSpeakerOverride?.(forceSpeaker));
 }
