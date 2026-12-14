@@ -58,14 +58,33 @@ export interface RuntimeInfo {
   imageCacheMaxBytes: number;
 }
 
+export type ShellRole = "app" | "launcher" | "sysui";
+
+export type ShellPermission =
+  | "shell.launcher"
+  | "shell.sysui"
+  | "shell.settings"
+  | (string & {});
+
+export interface SysUiPagesConfig {
+  /** Control & notification shade entry page (default: `"index"`). */
+  shade?: string;
+  /** Optional multitasking / recent tasks page; omit to fall back to built-in SysUI. */
+  tasks?: string;
+  /** Optional system settings page; omit to fall back to built-in SysUI. */
+  settings?: string;
+}
+
 export interface OpenFalconManifestConfig {
   runtime?: "quickjs" | "flutter-v1";
   entry?: string;
+  role?: ShellRole;
+  sysui?: SysUiPagesConfig;
   minApiLevel?: number;
   scaleMode?: ScaleMode;
   designWidth?: number;
   designHeight?: number;
-  permissions?: string[];
+  permissions?: ShellPermission[];
   requires?: DeviceCapability[];
   optionalCapabilities?: DeviceCapability[];
   /**
@@ -312,16 +331,138 @@ export interface NotificationItem {
   timestampMs: number;
 }
 
+export interface BluetoothStatus {
+  supported: boolean;
+  enabled: boolean;
+  connected: boolean;
+  deviceName: string;
+  deviceMac?: string;
+}
+
+export type ShellMode = "openfalcon" | "custom" | "stock";
+
+export interface ShellProviderSummary {
+  appid: string;
+  appName: string;
+  version: string;
+  icon?: string;
+  role: "launcher" | "sysui";
+  runtime?: string;
+  isBuiltin: boolean;
+  sysui?: SysUiPagesConfig;
+}
+
+export interface ShellConfig {
+  shellMode: "openfalcon" | "stock";
+  stockShellAvailable: boolean;
+  activeHomeAppId: string;
+  selectedHomeAppId: string;
+  selectedHomeAppName: string;
+  activeSysUiAppId: string;
+  selectedSysUiAppId: string;
+  selectedSysUiAppName: string;
+  stockHomeAppId: string;
+  launchers: ShellProviderSummary[];
+  sysuis: ShellProviderSummary[];
+}
+
+export type GuardrailMode = "enforce" | "warn" | "off";
+export type AppEnginePolicy = "auto" | "openfalcon" | "stock";
+
+export interface AppVisibilityEntry {
+  appid: string;
+  appName: string;
+  version: string;
+  icon?: string;
+  runtime?: string;
+  isOpenFalconExclusive?: boolean;
+  isSystemPreset?: boolean;
+  canToggleOpenFalcon?: boolean;
+  canToggleStock?: boolean;
+  lockedOnStock?: boolean;
+  showOnOpenFalcon: boolean;
+  showOnStock: boolean;
+  enginePolicy?: AppEnginePolicy;
+  effectiveEngine?: "openfalcon" | "stock";
+  guardrailPolicy?: "inherit" | GuardrailMode;
+  effectiveGuardrail?: GuardrailMode;
+  stockSidecarAvailable?: boolean;
+}
+
+export interface AppVisibilityPatch {
+  showOnOpenFalcon?: boolean;
+  showOnStock?: boolean;
+}
+
+export interface GuardrailEventRecord {
+  seq: number;
+  timestampMs: number;
+  appId: string;
+  engine: string;
+  action: string;
+  category: string;
+  api: string;
+  target: string;
+  detail: string;
+}
+
+export interface GuardrailStatsSummary {
+  blockedCount: number;
+  sanitizedCount: number;
+  warnedCount: number;
+  reapedGrabCount: number;
+}
+
+export interface GuardrailPolicyState {
+  globalMode: GuardrailMode;
+  thirdPartyPreferEngine: "stock" | "openfalcon";
+  stockSidecarAvailable: boolean;
+  protectInputGrab: boolean;
+  protectSystemFs: boolean;
+  protectCoreDaemons: boolean;
+  protectDisplayHijack: boolean;
+  stats: GuardrailStatsSummary;
+  recentEvents: GuardrailEventRecord[];
+}
+
+export interface AppRuntimePolicyState {
+  appId: string;
+  engine: AppEnginePolicy;
+  guardrail: "inherit" | GuardrailMode;
+  effectiveEngine: "openfalcon" | "stock";
+  effectiveGuardrail: GuardrailMode;
+  isOpenFalconExclusive: boolean;
+  isSystemPreset: boolean;
+  stockSidecarAvailable: boolean;
+}
+
 export interface SystemSnapshot {
   timeStr: string;
   dateStr: string;
   battery: BatteryStatus;
   wifi: WifiStatus;
+  bluetooth?: BluetoothStatus;
   audioRoute: AudioRouteInfo;
   volume: number;
   brightness: number;
   gripHand: GripHand;
+  supportsLeftHandMode?: boolean;
+  gripRightRotates180?: boolean;
+  screenRotation?: number;
+  homeAppId?: string;
+  topPanelAppId?: string;
+  selectedHomeAppId?: string;
+  selectedHomeAppName?: string;
+  selectedSysUiAppId?: string;
+  selectedSysUiAppName?: string;
+  stockHomeAppId?: string;
+  stockSettingsAppId?: string;
   shellMode: "openfalcon" | "stock";
+  stockShellAvailable?: boolean;
+  stockSidecarAvailable?: boolean;
+  guardrailMode?: GuardrailMode;
+  guardrailInterceptCount?: number;
+  guardrailWarnCount?: number;
   unreadNotifications: number;
   mediaSession: MediaSessionState;
 }

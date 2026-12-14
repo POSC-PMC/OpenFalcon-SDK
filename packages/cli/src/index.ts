@@ -161,11 +161,19 @@ function parseOpenSourceFlag(args: string[]): boolean | undefined {
   return undefined;
 }
 
-function locateStarterTemplateDir(): string | null {
+type TemplateKind = "app" | "launcher" | "sysui";
+
+function locateTemplateDir(kind: TemplateKind = "app"): string | null {
+  const dirName =
+    kind === "launcher"
+      ? "starter-launcher"
+      : kind === "sysui"
+        ? "starter-sysui"
+        : "starter-strip-app";
   const cliDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
-    path.resolve(cliDir, "../../../templates/starter-strip-app"),
-    path.resolve(cliDir, "../../templates/starter-strip-app"),
+    path.resolve(cliDir, "../../../templates", dirName),
+    path.resolve(cliDir, "../../templates", dirName),
   ];
   for (const cand of candidates) {
     if (fs.existsSync(path.join(cand, "manifest.json"))) return cand;
@@ -193,8 +201,9 @@ Usage:
   falcon <command> [options]
 
 Commands:
-  create <dir> [options]              Create a new OpenFalcon MiniApp project and choose source policy
-                                        [--name <appName>] [--appid <appid>] [--open-source | --closed-source]
+  create <dir> [options]              Create a new OpenFalcon MiniApp / Launcher / SysUI project
+                                        [--template app|launcher|sysui] [--name <appName>]
+                                        [--appid <appid>] [--open-source | --closed-source]
   init [--cwd <dir>] [options]        Configure openfalcon.openSource in manifest.json
                                         [--open-source | --closed-source]
   profiles                            List built-in dictionary pen hardware presets
@@ -237,9 +246,16 @@ async function runCli() {
       console.error(`[falcon] Target directory is not empty: ${targetDir}`);
       process.exit(1);
     }
-    const tplDir = locateStarterTemplateDir();
+    const rawTpl = (parseFlag(args, "--template") ?? "app").toLowerCase();
+    const tplKind: TemplateKind =
+      rawTpl === "launcher" || rawTpl === "desktop"
+        ? "launcher"
+        : rawTpl === "sysui"
+          ? "sysui"
+          : "app";
+    const tplDir = locateTemplateDir(tplKind);
     if (!tplDir) {
-      console.error("[falcon] Could not locate templates/starter-strip-app.");
+      console.error(`[falcon] Could not locate template '${tplKind}'.`);
       process.exit(1);
     }
 
@@ -408,24 +424,58 @@ async function runCli() {
     const appLink = path.join(pkgDir, appId);
     fs.symlinkSync(distDir, appLink, "dir");
 
+    const role = mf.openfalcon?.role as string | undefined;
+    const isLauncherRole = role === "launcher";
+    const isSysUiRole = role === "sysui";
+
+    const packageEntries: Array<Record<string, unknown>> = [
+      {
+        appid: appId,
+        appName: mf.appName || appId,
+        version: mf.version || "1.0.0",
+        path: appLink,
+      },
+    ];
+
+    if (isLauncherRole) {
+      const sampleAppDir = locateTemplateDir("app");
+      const sampleDist = sampleAppDir ? path.join(sampleAppDir, "dist") : null;
+      if (sampleDist && fs.existsSync(path.join(sampleDist, "manifest.json"))) {
+        const sampleMf = JSON.parse(fs.readFileSync(path.join(sampleDist, "manifest.json"), "utf8"));
+        const sampleId = sampleMf.appid || "org.openpen.starter";
+        if (sampleId !== appId) {
+          const sampleLink = path.join(pkgDir, sampleId);
+          fs.symlinkSync(sampleDist, sampleLink, "dir");
+          packageEntries.push({
+            appid: sampleId,
+            appName: sampleMf.appName || sampleId,
+            version: sampleMf.version || "1.0.0",
+            path: sampleLink,
+          });
+        }
+      }
+    }
+
     const packagesJsonPath = path.join(pkgDir, "packages.json");
     fs.writeFileSync(
       packagesJsonPath,
-      JSON.stringify(
-        {
-          packages: [
-            {
-              appid: appId,
-              appName: mf.appName || appId,
-              version: mf.version || "1.0.0",
-              path: appLink,
-            },
-          ],
-        },
-        null,
-        2
-      )
+      JSON.stringify({ packages: packageEntries }, null, 2)
     );
+
+    if (isLauncherRole || isSysUiRole) {
+      fs.writeFileSync(
+        path.join(tmpDir, "openfalcon_shell_prefs.json"),
+        JSON.stringify(
+          {
+            shellMode: "openfalcon",
+            selectedHomeAppId: isLauncherRole ? appId : "openpen-home",
+            selectedSysUiAppId: isSysUiRole ? appId : "openfalcon-sysui",
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
 
     const sockPath = parseFlag(args, "--socket") ?? path.join(devSandbox, "miniapp-dbg.socket");
     const devProfilePath = path.join(devSandbox, "device_profile.json");
@@ -438,7 +488,15 @@ async function runCli() {
           shortModel: preset.shortModel,
           deviceModel: preset.deviceModel,
           osName: "OpenPenOS-Sim",
-          defaultHomeAppId: "openpen-home",
+          defaultHomeAppId: isLauncherRole ? appId : "openpen-home",
+          topPanelAppId: isSysUiRole ? appId : "openfalcon-sysui",
+          ...(isLauncherRole ? { stockHomeAppId: "8080222437664451" } : {}),
+          ...(isSysUiRole
+            ? {
+                protectedResidentAppIds: [appId],
+                quirks: { enableStockEdgeGestures: true },
+              }
+            : {}),
           screen: {
             width: preset.width,
             height: preset.height,
@@ -448,7 +506,9 @@ async function runCli() {
           },
           memory: {
             jsHeapLimitMB: preset.jsHeapLimitMB,
-            maxIdleBackgroundApps: preset.maxIdleBackgroundApps,
+            maxIdleBackgroundApps: isSysUiRole
+              ? Math.max(2, preset.maxIdleBackgroundApps)
+              : preset.maxIdleBackgroundApps,
             imageCacheMaxMB: preset.imageCacheMaxMB,
           },
           storage: {

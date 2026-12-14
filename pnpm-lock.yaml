@@ -71,7 +71,57 @@ importers:
         specifier: ^2.7.16
         version: 2.7.16
 
+  templates/starter-launcher:
+    dependencies:
+      '@openfalcon/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@openfalcon/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+    devDependencies:
+      '@openfalcon/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openfalcon/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      '@openfalcon/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.5
+        version: 6.4.6(@types/node@22.20.7)
+
   templates/starter-strip-app:
+    dependencies:
+      '@openfalcon/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@openfalcon/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+    devDependencies:
+      '@openfalcon/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openfalcon/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      '@openfalcon/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.5
+        version: 6.4.6(@types/node@22.20.7)
+
+  templates/starter-sysui:
     dependencies:
       '@openfalcon/sdk':
         specifier: workspace:*

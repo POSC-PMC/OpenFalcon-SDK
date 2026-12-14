@@ -2,6 +2,7 @@
 import type {
   AudioRouteInfo,
   BatteryStatus,
+  BluetoothStatus,
   GripHand,
   InstalledAppSummary,
   SystemSnapshot,
@@ -75,13 +76,19 @@ export function getVolume(): number {
   const v = vol?.getVolume?.();
   if (typeof v === "number") return v;
   if (typeof v?.volume === "number") return v.volume;
+  const snap = getSystemSnapshot();
+  if (typeof snap?.volume === "number") return snap.volume;
   return 50;
 }
 
 export function setVolume(percent: number): void {
   const vol = getNativeModule("volume");
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-  vol?.setVolume?.(clamped);
+  if (vol?.setVolume) {
+    vol.setVolume(clamped);
+    return;
+  }
+  getNativeModule("openfalcon")?.setVolume?.(clamped);
 }
 
 export function getBrightness(): number {
@@ -89,13 +96,19 @@ export function getBrightness(): number {
   const v = br?.getBrightness?.();
   if (typeof v === "number") return v;
   if (typeof v?.value === "number") return v.value;
+  const snap = getSystemSnapshot();
+  if (typeof snap?.brightness === "number") return snap.brightness;
   return 60;
 }
 
 export function setBrightness(percent: number): void {
   const br = getNativeModule("brightness") ?? getNativeModule("global");
   const clamped = Math.max(1, Math.min(100, Math.round(percent)));
-  br?.setBrightness?.(clamped);
+  if (br?.setBrightness) {
+    br.setBrightness(clamped);
+    return;
+  }
+  getNativeModule("openfalcon")?.setBrightness?.(clamped);
 }
 
 export function getGripHand(): GripHand {
@@ -140,4 +153,26 @@ export function getAudioRoute(): AudioRouteInfo {
 export function setManualSpeakerOverride(forceSpeaker: boolean): boolean {
   const ofMod = getNativeModule("openfalcon");
   return Boolean(ofMod?.setManualSpeakerOverride?.(forceSpeaker));
+}
+
+export function getBluetoothStatus(): BluetoothStatus {
+  const s = getSystemSnapshot();
+  if (s?.bluetooth) return s.bluetooth;
+  return {
+    supported: false,
+    enabled: false,
+    connected: false,
+    deviceName: "",
+    deviceMac: "",
+  };
+}
+
+export function setWifiEnabled(enabled: boolean): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.setWifiEnabled?.(enabled));
+}
+
+export function setBluetoothEnabled(enabled: boolean): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.setBluetoothEnabled?.(enabled));
 }

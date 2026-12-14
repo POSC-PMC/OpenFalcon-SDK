@@ -262,8 +262,24 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
       if (!isDevOrWatch) {
         openfalconCfg.openSource = effectiveOpenSource;
       }
+      const isShellRole =
+        openfalconCfg.role === "launcher" || openfalconCfg.role === "sysui";
+      if (isShellRole) {
+        const perms = new Set(openfalconCfg.permissions ?? []);
+        perms.add(openfalconCfg.role === "launcher" ? "shell.launcher" : "shell.sysui");
+        openfalconCfg.permissions = Array.from(perms);
+        if (openfalconCfg.role === "sysui") {
+          openfalconCfg.sysui = {
+            shade: "index",
+            ...(openfalconCfg.sysui ?? {}),
+          };
+        }
+      }
       const mergedManifest: AppManifest = {
         ...rawManifest,
+        ...(isShellRole
+          ? { props: { addDesktop: false, ...(rawManifest.props ?? {}) } }
+          : {}),
         openfalcon: openfalconCfg,
       };
 

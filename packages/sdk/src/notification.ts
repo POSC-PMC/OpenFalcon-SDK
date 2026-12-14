@@ -33,3 +33,31 @@ export function closeControlShade(): boolean {
   const ofMod = getNativeModule("openfalcon");
   return Boolean(ofMod?.closeControlShade?.());
 }
+
+export function markNotificationsRead(): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.markNotificationsRead?.());
+}
+
+export function openNotification(
+  item: NotificationItem,
+  options?: { dismiss?: boolean }
+): void {
+  if (!item) return;
+  if (options?.dismiss !== false && item.id) {
+    dismissNotification(item.id);
+  }
+  const pm = getNativeModule("pm");
+  if (item.actionUrl) {
+    let rest = String(item.actionUrl);
+    if (rest.startsWith("falcon://")) rest = rest.slice(9);
+    const sl = rest.indexOf("/");
+    const appId = sl >= 0 ? rest.slice(0, sl) : rest;
+    const page = sl >= 0 ? rest.slice(sl + 1) || "index" : "index";
+    if (appId) pm?.startApp?.(appId, page);
+    return;
+  }
+  if (item.appId) {
+    pm?.startApp?.(item.appId, "index");
+  }
+}

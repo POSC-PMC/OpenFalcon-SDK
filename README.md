@@ -12,6 +12,8 @@ Official TypeScript SDK, pure-black Strip-UI library, Vite `.vue` SFC compiler, 
 | `@openfalcon/vite-plugin` | Compiles `.vue` Single-File Components (`<template>` + `<script lang="ts">` + `<style>`), extracts on-demand Google Material Symbols into `assets/md-icons/`, tree-shakes HCT color math, precompiles `of_app/*.js` to QuickJS `BC_VERSION=5` `.js.bin` with `JS_STRIP_DEBUG` when `openfalcon.openSource` is `false`, injects the `BC_VERSION=1` stock fallback stub (`请先安装 OpenFalcon`), and packages universal `.amr` archives. |
 | `@openfalcon/cli` (`falcon`) | Project scaffolder (`falcon create` / `falcon init` with one-time source-visibility prompt), multi-device simulator launcher (`r3` `640×172`, `x3s` `800×254`, `x7pro` `936×280`, `p5` `960×280`), `.amr` builder, and UI capture/touch inspection helper. |
 | `templates/starter-strip-app` | Starter application written with TypeScript, `.vue` SFCs, `spx` responsive layout, `@openfalcon/sdk`, and `@openfalcon/ui`. |
+| `templates/starter-launcher` | Third-party desktop (`openfalcon.role: "launcher"`) starter using `listLauncherApps`, `getRunningApps`, `openControlShade`, and `switchDesktop`. |
+| `templates/starter-sysui` | Third-party SysUI (`openfalcon.role: "sysui"`) starter taking over `shade` & `tasks` with automatic fallback to built-in `settings`. |
 
 ## Quick Start
 
@@ -20,15 +22,25 @@ Official TypeScript SDK, pure-black Strip-UI library, Vite `.vue` SFC compiler, 
 pnpm install
 pnpm build
 
-# 2. Create a new project (asks once whether to keep readable JS source or precompile to .js.bin)
+# 2. Create a new project (app | launcher | sysui)
 npx falcon create my-pen-app
+npx falcon create my-launcher --template launcher
+npx falcon create my-sysui --template sysui
 
-# 3. Build the starter template into a dual-entry .amr package
+# 3. Build the starter templates into dual-entry .amr packages
 pnpm build:template
 
 # 4. Preview in OpenFalcon Host simulator under any hardware profile (r3 | x3s | p5 | x7pro)
 npx falcon dev --cwd templates/starter-strip-app --profile r3
 ```
+
+## Third-Party Desktop & SysUI Decoupling
+
+Third-party developers can build custom Launchers (`openfalcon.role: "launcher"`) and SysUIs (`openfalcon.role: "sysui"`) in either TypeScript (`@openfalcon/sdk`) or Flutter (`openfalcon_flutter`):
+
+- **Desktop Switching**: `switchDesktop("toggle")` switches between Stock Desktop (`stock`) and the user-selected third-party desktop (`selectedHomeAppId`, defaulting to built-in `openpen-home`).
+- **Granular SysUI Takeover**: Declare `openfalcon.sysui: { shade?: string, tasks?: string, settings?: string }`. Any omitted sub-page automatically falls back to built-in `openfalcon-sysui`.
+- **Permissions**: Declare `openfalcon.permissions` (`"shell.launcher"`, `"shell.sysui"`, `"shell.settings"`) in `manifest.json`. Shell providers are automatically excluded from normal app grids and stock desktop icons (`props.addDesktop: false`).
 
 ## Source Visibility (`openfalcon.openSource`)
 
