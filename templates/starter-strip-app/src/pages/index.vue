@@ -328,58 +328,9 @@ const SEED_MAP: Record<string, string> = {
   coralSeed: "#FF5252",
 };
 
-const BASE64_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-function encodeBytesBase64(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i] ?? 0;
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    const n = (a << 16) | (b << 8) | c;
-    out += BASE64_ABC[(n >> 18) & 63];
-    out += BASE64_ABC[(n >> 12) & 63];
-    out += i + 1 < bytes.length ? BASE64_ABC[(n >> 6) & 63] : "=";
-    out += i + 2 < bytes.length ? BASE64_ABC[n & 63] : "=";
-  }
-  return out;
-}
-
-function buildSynthChordWavUri(freqs: number[], durationSec = 2.4): string {
-  const sr = 22050;
-  const totalFrames = Math.floor(sr * durationSec);
-  const dataBytes = totalFrames * 2;
-  const buf = new Uint8Array(44 + dataBytes);
-  const dv = new DataView(buf.buffer);
-  const writeTag = (off: number, s: string) => {
-    for (let i = 0; i < 4; i++) buf[off + i] = s.charCodeAt(i);
-  };
-  writeTag(0, "RIFF");
-  dv.setUint32(4, 36 + dataBytes, true);
-  writeTag(8, "WAVE");
-  writeTag(12, "fmt ");
-  dv.setUint32(16, 16, true);
-  dv.setUint16(20, 1, true);
-  dv.setUint16(22, 1, true);
-  dv.setUint32(24, sr, true);
-  dv.setUint32(28, sr * 2, true);
-  dv.setUint16(32, 2, true);
-  dv.setUint16(34, 16, true);
-  writeTag(36, "data");
-  dv.setUint32(40, dataBytes, true);
-  for (let i = 0; i < totalFrames; i++) {
-    const t = i / sr;
-    const note = freqs[Math.min(freqs.length - 1, Math.floor((t / durationSec) * freqs.length))];
-    const env = Math.min(1, t * 20) * Math.min(1, (durationSec - t) * 12);
-    const sample = Math.sin(2 * Math.PI * note * t) * 0.45 * env;
-    dv.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(sample * 32767))), true);
-  }
-  return "data:audio/wav;base64," + encodeBytesBase64(buf);
-}
-
 const DEMO_TRACKS = [
-  { title: "C 大调音阶示例", artist: "OpenFalcon Synth", freqs: [523.25, 659.25, 783.99, 1046.5] },
-  { title: "G 大调和弦示例", artist: "OpenFalcon Synth", freqs: [392.0, 493.88, 587.33, 783.99] },
+  { title: "C 大调音阶示例", artist: "OpenFalcon Synth", src: "app://assets/demo-c-major.mp3" },
+  { title: "G 大调和弦示例", artist: "OpenFalcon Synth", src: "app://assets/demo-g-major.mp3" },
 ];
 
 export default definePage({
@@ -449,7 +400,7 @@ export default definePage({
       audioPosMs: 0,
       audioDurMs: 2400,
       audioRate: 1,
-      audioStatusText: "内置 WAV 合成示例 · 与控制中心联动",
+      audioStatusText: "内置 MP3 示例 · 与控制中心联动",
       activeMediaKind: "audio" as "audio" | "video",
       videoPlaying: false,
       videoPosSec: 0,
@@ -711,10 +662,9 @@ export default definePage({
       }
       this.activeMediaKind = "audio";
       const track = DEMO_TRACKS[idx] ?? DEMO_TRACKS[0];
-      const wavUri = buildSynthChordWavUri(track.freqs, 2.4);
       this.audioStatusText = `正在加载 ${track.title}...`;
       try {
-        await player.play({ src: wavUri, rate: this.audioRate, loop: false });
+        await player.play({ src: track.src, rate: this.audioRate, loop: false });
         this.audioPlaying = true;
         this.audioStatusText = `正在播放 ${track.title}`;
         updateMediaSession({
