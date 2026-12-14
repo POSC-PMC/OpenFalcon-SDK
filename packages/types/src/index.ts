@@ -589,6 +589,67 @@ export interface MediaSessionState extends MediaSessionMetadata {
   explicitSdk: boolean;
 }
 
+export interface AudioPlayOptions {
+  src: VirtualUri | string;
+  startPosition?: number;
+  rate?: number;
+  volume?: number;
+  loop?: boolean;
+}
+
+export interface AudioPlayerStatus {
+  active: boolean;
+  playing: boolean;
+  paused: boolean;
+  loop: boolean;
+  uuid: string;
+  appid: string;
+  source: string;
+  positionMs: number;
+  durationMs: number;
+  rate: number;
+  volume: number;
+}
+
+export type AudioEventType = "play" | "pause" | "ended" | "timeupdate" | "loadedmetadata" | "error";
+
+export interface AudioPlayerInstance {
+  readonly uuid: string;
+  play(srcOrOpts?: VirtualUri | string | AudioPlayOptions): Promise<string>;
+  pause(): boolean;
+  resume(): Promise<boolean>;
+  stop(): boolean;
+  seek(positionMs: number): boolean;
+  setRate(rate: number): boolean;
+  setLoop(loop: boolean): boolean;
+  setVolume(volume: number): void;
+  getStatus(): AudioPlayerStatus;
+  on(event: AudioEventType, listener: (payload: any) => void): () => void;
+  dispose(): void;
+}
+
+export interface FalconVideoElement {
+  src: string;
+  poster?: string;
+  autoplay?: boolean;
+  loop: boolean;
+  muted: boolean;
+  volume: number;
+  playbackRate: number;
+  readonly currentTime: number;
+  readonly duration: number;
+  readonly paused: boolean;
+  readonly ended: boolean;
+  play(startSec?: number): void;
+  pause(): void;
+  resume(): void;
+  stop(): void;
+  seekto(sec: number): void;
+  seek(sec: number): void;
+  setRate(rate: number): void;
+  getRate(): number;
+}
+
 export interface NotificationPostOptions {
   tag?: string;
   title: string;
@@ -768,4 +829,30 @@ declare global {
   var $falcon: any;
   // eslint-disable-next-line no-var
   var require: ((moduleName: string) => any) | undefined;
+  // eslint-disable-next-line no-var
+  var Audio: {
+    new (src?: string): {
+      src: string;
+      currentTime: number;
+      readonly duration: number;
+      readonly paused: boolean;
+      readonly ended: boolean;
+      loop: boolean;
+      volume: number;
+      muted: boolean;
+      playbackRate: number;
+      autoplay: boolean;
+      play(): Promise<void>;
+      pause(): void;
+      load(): void;
+      onplay: ((ev: any) => void) | null;
+      onpause: ((ev: any) => void) | null;
+      onended: ((ev: any) => void) | null;
+      ontimeupdate: ((ev: any) => void) | null;
+      onloadedmetadata: ((ev: any) => void) | null;
+      onerror: ((ev: any) => void) | null;
+      addEventListener(type: string, listener: (ev: any) => void): void;
+      removeEventListener(type: string, listener: (ev: any) => void): void;
+    };
+  };
 }

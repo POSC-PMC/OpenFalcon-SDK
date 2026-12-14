@@ -76,7 +76,16 @@ function mimeForExt(filePath: string): string {
   if (ext === ".json") return "application/json; charset=utf-8";
   if (ext === ".png") return "image/png";
   if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
   if (ext === ".svg") return "image/svg+xml";
+  if (ext === ".mp4" || ext === ".m4v") return "video/mp4";
+  if (ext === ".webm") return "video/webm";
+  if (ext === ".mp3") return "audio/mpeg";
+  if (ext === ".wav") return "audio/wav";
+  if (ext === ".ogg") return "audio/ogg";
+  if (ext === ".flac") return "audio/flac";
+  if (ext === ".m4a") return "audio/mp4";
   if (ext === ".css") return "text/css; charset=utf-8";
   return "application/octet-stream";
 }
@@ -413,13 +422,43 @@ export async function startWebSimulator(opts: WebSimOptions): Promise<void> {
       const rel = decodeURIComponent(pathname.slice("/__of_app__/".length)).replace(/^\/+/, "");
       const resolved = path.resolve(distDir, rel);
       const baseWithSep = distDir.endsWith(path.sep) ? distDir : distDir + path.sep;
-      if (!resolved.startsWith(baseWithSep) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+      if (!resolved.startsWith(baseWithSep) || !fs.existsSync(resolved)) {
         res.writeHead(404, { "Content-Type": "text/plain" });
         res.end("Not found");
         return;
       }
+      const stat = fs.statSync(resolved);
+      if (stat.isDirectory()) {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("Not found");
+        return;
+      }
+      const total = stat.size;
+      const mime = mimeForExt(resolved);
+      const rangeHdr = req.headers.range;
+      if (typeof rangeHdr === "string" && rangeHdr.startsWith("bytes=")) {
+        const parts = rangeHdr.slice(6).split("-");
+        const start = parts[0] ? Number(parts[0]) : 0;
+        const end = parts[1] ? Math.min(total - 1, Number(parts[1])) : total - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || start > end) {
+          res.writeHead(416, { "Content-Range": `bytes */${total}` });
+          res.end();
+          return;
+        }
+        res.writeHead(206, {
+          "Content-Type": mime,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(end - start + 1),
+          "Cache-Control": "no-store",
+        });
+        fs.createReadStream(resolved, { start, end }).pipe(res);
+        return;
+      }
       res.writeHead(200, {
-        "Content-Type": mimeForExt(resolved),
+        "Content-Type": mime,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(total),
         "Cache-Control": "no-store",
       });
       fs.createReadStream(resolved).pipe(res);
@@ -429,6 +468,42 @@ export async function startWebSimulator(opts: WebSimOptions): Promise<void> {
     res.writeHead(404, { "Content-Type": "text/plain" });
     res.end("Not found");
   });
+
+  const watcher = await viteBuild({
+    root: cwd,
+    build: {
+      emptyOutDir: false,
+      watch: {},
+    },
+  });
+
+  if (watcher && "on" in watcher) {
+    let firstBundle = true;
+    await new Promise<void>((resolveFirst, rejectFirst) => {
+      let settled = false;
+      (watcher as any).on("event", (ev: any) => {
+        if (ev.code === "END") {
+          if (!settled) {
+            settled = true;
+            resolveFirst();
+          }
+          if (firstBundle) {
+            firstBundle = false;
+            return;
+          }
+          console.log(`\x1b[32m[falcon dev --web]\x1b[0m Rebuilt bundle -> reloading simulator`);
+          for (const c of sseClients) {
+            try {
+              c.write("event: reload\ndata: {}\n\n");
+            } catch {}
+          }
+        } else if (ev.code === "ERROR" && !settled) {
+          settled = true;
+          rejectFirst(ev.error || new Error("Initial viteBuild failed"));
+        }
+      });
+    });
+  }
 
   const basePort = opts.port ?? 5173;
   const boundPort = await new Promise<number>((resolve, reject) => {
@@ -454,32 +529,6 @@ export async function startWebSimulator(opts: WebSimOptions): Promise<void> {
   );
   if (opts.openBrowser !== false) {
     openBrowserUrl(url);
-  }
-
-  const watcher = await viteBuild({
-    root: cwd,
-    build: {
-      emptyOutDir: false,
-      watch: {},
-    },
-  });
-
-  if (watcher && "on" in watcher) {
-    let firstBundle = true;
-    (watcher as any).on("event", (ev: any) => {
-      if (ev.code === "BUNDLE_END") {
-        if (firstBundle) {
-          firstBundle = false;
-          return;
-        }
-        console.log(`\x1b[32m[falcon dev --web]\x1b[0m Rebuilt bundle -> reloading simulator`);
-        for (const c of sseClients) {
-          try {
-            c.write("event: reload\ndata: {}\n\n");
-          } catch {}
-        }
-      }
-    });
   }
 
   const cleanup = () => {

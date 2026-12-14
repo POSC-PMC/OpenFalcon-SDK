@@ -122,3 +122,29 @@ test("DEVICE_PRESETS matches real hardware screen dimensions", () => {
   assert.equal(DEVICE_PRESETS.p5.width, 960);
   assert.equal(DEVICE_PRESETS.p5.height, 266);
 });
+
+test("SFC compiler compiles <video> component cleanly and SDK exports audio/media APIs", async () => {
+  const sfc = `
+<template>
+  <div class="wrap">
+    <video ref="v" class="vid" src="app://assets/sample.mp4" poster="app://assets/icon.png" autoplay loop />
+  </div>
+</template>
+<script lang="ts">
+export default { name: "VideoTest" };
+</script>
+<style>
+.wrap { flex-direction: column; width: 100%; height: 100%; }
+.vid { width: 220spx; height: 110spx; border-radius: 8spx; }
+</style>`;
+  const res = compileOpenFalconSfc(sfc, "src/pages/video-test.vue");
+  assert.match(res.code, /_c\('video'/);
+  assert.equal(res.warnings.length, 0);
+
+  const sdkMod = await import("../../sdk/dist/index.js");
+  assert.equal(typeof sdkMod.createAudioPlayer, "function");
+  assert.equal(typeof sdkMod.playAudio, "function");
+  assert.equal(typeof sdkMod.pauseAudio, "function");
+  assert.equal(typeof sdkMod.updateMediaSession, "function");
+  assert.equal(typeof sdkMod.onMediaAction, "function");
+});

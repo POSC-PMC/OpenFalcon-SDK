@@ -74,8 +74,57 @@
       </MdCard>
     </MdScroller>
 
-    <!-- Tab 2: Live On-Device SDK v0.3.0 Capabilities -->
+    <!-- Tab 2: Live On-Device SDK v0.3.0 Capabilities & Multimedia -->
     <MdScroller v-else-if="activeTab === 'lab'" key="lab" direction="horizontal">
+      <MdCard variant="tonal" width="248spx">
+        <div class="cardHead">
+          <div class="titleRowBetween">
+            <text class="cardTitle">音频 · 控制中心</text>
+            <MdBadge :count="trackIndex + 1" tone="primary" />
+          </div>
+          <text class="cardSub">{{ audioStatusText }}</text>
+          <MdLinearProgress :value="audioProgressPct" />
+        </div>
+        <div class="btnRow">
+          <MdButton
+            :label="audioPlaying ? '暂停' : '播放'"
+            :icon="audioPlaying ? 'md:pause' : 'md:play-arrow'"
+            variant="filled"
+            @click="toggleDemoAudio"
+          />
+          <MdButton label="切歌" variant="tonal" @click="nextDemoTrack" />
+          <MdButton :label="audioRate + 'x'" variant="outlined" @click="toggleAudioRate" />
+        </div>
+      </MdCard>
+
+      <MdCard variant="outlined" width="252spx">
+        <div class="cardHead">
+          <div class="titleRowBetween">
+            <text class="cardTitle">条形屏 video</text>
+            <text class="cardSub">{{ videoTimeText }}</text>
+          </div>
+          <video
+            ref="demoVideo"
+            class="videoFrame"
+            src="app://assets/sample.mp4"
+            loop
+            @info="onVideoInfo"
+            @position="onVideoPos"
+            @state="onVideoState"
+            @error="onVideoErr"
+          />
+        </div>
+        <div class="btnRow">
+          <MdButton
+            :label="videoPlaying ? '暂停视频' : '播放视频'"
+            :icon="videoPlaying ? 'md:pause' : 'md:play-arrow'"
+            variant="filled"
+            @click="toggleDemoVideo"
+          />
+          <MdButton label="重播" variant="tonal" @click="restartDemoVideo" />
+        </div>
+      </MdCard>
+
       <MdCard variant="tonal" width="256spx">
         <div class="cardHead">
           <div class="titleRow">
@@ -213,6 +262,8 @@
 <script lang="ts">
 import {
   captureViewport,
+  clearMediaSession,
+  createAudioPlayer,
   definePage,
   definePageState,
   getCapabilities,
@@ -225,6 +276,7 @@ import {
   isKeepScreenOn,
   listZip,
   mkdirSync,
+  onMediaAction,
   onScanResult,
   openDatabase,
   packDir,
@@ -232,7 +284,11 @@ import {
   setKeepScreenOn,
   statSync,
   toast,
+  updateMediaSession,
   writeTextSync,
+  type AudioPlayerInstance,
+  type FalconVideoElement,
+  type MediaControlAction,
 } from "@openfalcon/sdk";
 import {
   MdBadge,
@@ -271,6 +327,60 @@ const SEED_MAP: Record<string, string> = {
   warmAmber: "#FB8C00",
   coralSeed: "#FF5252",
 };
+
+const BASE64_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function encodeBytesBase64(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i] ?? 0;
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += BASE64_ABC[(n >> 18) & 63];
+    out += BASE64_ABC[(n >> 12) & 63];
+    out += i + 1 < bytes.length ? BASE64_ABC[(n >> 6) & 63] : "=";
+    out += i + 2 < bytes.length ? BASE64_ABC[n & 63] : "=";
+  }
+  return out;
+}
+
+function buildSynthChordWavUri(freqs: number[], durationSec = 2.4): string {
+  const sr = 22050;
+  const totalFrames = Math.floor(sr * durationSec);
+  const dataBytes = totalFrames * 2;
+  const buf = new Uint8Array(44 + dataBytes);
+  const dv = new DataView(buf.buffer);
+  const writeTag = (off: number, s: string) => {
+    for (let i = 0; i < 4; i++) buf[off + i] = s.charCodeAt(i);
+  };
+  writeTag(0, "RIFF");
+  dv.setUint32(4, 36 + dataBytes, true);
+  writeTag(8, "WAVE");
+  writeTag(12, "fmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  writeTag(36, "data");
+  dv.setUint32(40, dataBytes, true);
+  for (let i = 0; i < totalFrames; i++) {
+    const t = i / sr;
+    const note = freqs[Math.min(freqs.length - 1, Math.floor((t / durationSec) * freqs.length))];
+    const env = Math.min(1, t * 20) * Math.min(1, (durationSec - t) * 12);
+    const sample = Math.sin(2 * Math.PI * note * t) * 0.45 * env;
+    dv.setInt16(44 + i * 2, Math.max(-32767, Math.min(32767, Math.round(sample * 32767))), true);
+  }
+  return "data:audio/wav;base64," + encodeBytesBase64(buf);
+}
+
+const DEMO_TRACKS = [
+  { title: "C 大调音阶示例", artist: "OpenFalcon Synth", freqs: [523.25, 659.25, 783.99, 1046.5] },
+  { title: "G 大调和弦示例", artist: "OpenFalcon Synth", freqs: [392.0, 493.88, 587.33, 783.99] },
+];
 
 export default definePage({
   name: "StarterM3Page",
@@ -333,6 +443,18 @@ export default definePage({
       memSummary: "正在读取...",
       storageFreeText: "-- MB",
       offScan: null as null | (() => void),
+      audioPlayer: null as AudioPlayerInstance | null,
+      trackIndex: 0,
+      audioPlaying: false,
+      audioPosMs: 0,
+      audioDurMs: 2400,
+      audioRate: 1,
+      audioStatusText: "内置 WAV 合成示例 · 与控制中心联动",
+      activeMediaKind: "audio" as "audio" | "video",
+      videoPlaying: false,
+      videoPosSec: 0,
+      videoDurSec: 4,
+      videoStatusMsg: "",
     };
   },
   computed: {
@@ -344,11 +466,96 @@ export default definePage({
     progressPct(): number {
       return Math.min(100, (this.count % 10) * 10 + 10);
     },
+    audioProgressPct(): number {
+      if (!this.audioDurMs || this.audioDurMs <= 0) return 0;
+      return Math.min(100, Math.round((this.audioPosMs / this.audioDurMs) * 100));
+    },
+    videoTimeText(): string {
+      if (this.videoStatusMsg) return this.videoStatusMsg;
+      const d = this.videoDurSec > 0 ? this.videoDurSec : 4;
+      return `${this.videoPosSec}s / ${d}s`;
+    },
   },
   mounted() {
     this.refreshSysStats();
     this.offScan = onScanResult((ev) => {
       if (ev.text) this.lastScan = ev.text;
+    });
+    const player = createAudioPlayer({
+      loop: false,
+      rate: this.audioRate,
+    });
+    player.on("loadedmetadata", (ev: any) => {
+      const dur = Number(ev?.durationMs ?? 0);
+      if (dur > 0) this.audioDurMs = dur;
+    });
+    player.on("timeupdate", (ev: any) => {
+      this.audioPosMs = Number(ev?.position ?? 0) || 0;
+      if (Number(ev?.durationMs ?? 0) > 0) this.audioDurMs = Number(ev.durationMs);
+    });
+    player.on("ended", () => {
+      this.audioPlaying = false;
+      this.audioPosMs = 0;
+      this.audioStatusText = `${DEMO_TRACKS[this.trackIndex].title} · 播放完毕`;
+      updateMediaSession({
+        title: DEMO_TRACKS[this.trackIndex].title,
+        artist: DEMO_TRACKS[this.trackIndex].artist,
+        playing: false,
+        paused: true,
+        positionMs: 0,
+        durationMs: this.audioDurMs,
+      });
+    });
+    player.on("error", (ev: any) => {
+      this.audioPlaying = false;
+      this.audioStatusText = `音频错误: ${ev?.message ?? ev?.error ?? "unknown"}`;
+    });
+    this.audioPlayer = player;
+    onMediaAction((action: MediaControlAction, seekMs: number) => {
+      if (this.activeMediaKind === "video" || this.videoPlaying) {
+        const vid = this.$refs.demoVideo as FalconVideoElement | undefined;
+        if (action === "play") {
+          if (!this.videoPlaying) this.toggleDemoVideo();
+        } else if (action === "pause") {
+          if (this.videoPlaying) this.toggleDemoVideo();
+        } else if (action === "toggle") {
+          this.toggleDemoVideo();
+        } else if (action === "stop") {
+          vid?.stop?.();
+          this.videoPlaying = false;
+          this.videoPosSec = 0;
+          updateMediaSession({
+            title: "条形屏 sample.mp4",
+            artist: "OpenFalcon Video",
+            playing: false,
+            paused: true,
+            positionMs: 0,
+            durationMs: (this.videoDurSec || 4) * 1000,
+          });
+        } else if (action === "seek") {
+          vid?.seek?.(Math.max(0, seekMs / 1000));
+        }
+        return;
+      }
+      if (action === "next") {
+        this.nextDemoTrack();
+      } else if (action === "previous") {
+        this.trackIndex = (this.trackIndex + DEMO_TRACKS.length - 1) % DEMO_TRACKS.length;
+        this.startTrack(this.trackIndex);
+      } else if (action === "play") {
+        if (!this.audioPlaying) this.toggleDemoAudio();
+      } else if (action === "pause") {
+        if (this.audioPlaying) this.toggleDemoAudio();
+      } else if (action === "toggle") {
+        this.toggleDemoAudio();
+      } else if (action === "stop") {
+        player.stop();
+        this.audioPlaying = false;
+        this.audioPosMs = 0;
+      } else if (action === "seek") {
+        player.seek(seekMs);
+        this.audioPosMs = seekMs;
+      }
     });
   },
   onHide() {
@@ -357,6 +564,14 @@ export default definePage({
   beforeDestroy() {
     this.persist();
     if (this.offScan) this.offScan();
+    onMediaAction(null);
+    if (this.audioPlayer) {
+      this.audioPlayer.dispose();
+      this.audioPlayer = null;
+    }
+    const vid = this.$refs.demoVideo as FalconVideoElement | undefined;
+    try { vid?.stop?.(); } catch {}
+    clearMediaSession();
   },
   methods: {
     persist() {
@@ -487,6 +702,146 @@ export default definePage({
       setMdSeedColor(seed, { name: this.paletteKey, pureBlack: val });
       this.persist();
     },
+    async startTrack(idx: number) {
+      const player = this.audioPlayer;
+      if (!player) return;
+      if (this.videoPlaying) {
+        (this.$refs.demoVideo as FalconVideoElement | undefined)?.pause?.();
+        this.videoPlaying = false;
+      }
+      this.activeMediaKind = "audio";
+      const track = DEMO_TRACKS[idx] ?? DEMO_TRACKS[0];
+      const wavUri = buildSynthChordWavUri(track.freqs, 2.4);
+      this.audioStatusText = `正在加载 ${track.title}...`;
+      try {
+        await player.play({ src: wavUri, rate: this.audioRate, loop: false });
+        this.audioPlaying = true;
+        this.audioStatusText = `正在播放 ${track.title}`;
+        updateMediaSession({
+          title: track.title,
+          artist: track.artist,
+          playing: true,
+          paused: false,
+          durationMs: this.audioDurMs,
+          positionMs: 0,
+          rate: this.audioRate,
+          capabilitiesMask: 63,
+        });
+      } catch (err: any) {
+        this.audioPlaying = false;
+        this.audioStatusText = `播放失败: ${err?.message ?? err}`;
+      }
+    },
+    async toggleDemoAudio() {
+      const player = this.audioPlayer;
+      if (!player) return;
+      if (!this.audioPlaying && this.videoPlaying) {
+        (this.$refs.demoVideo as FalconVideoElement | undefined)?.pause?.();
+        this.videoPlaying = false;
+      }
+      this.activeMediaKind = "audio";
+      const track = DEMO_TRACKS[this.trackIndex] ?? DEMO_TRACKS[0];
+      if (!player.uuid) {
+        await this.startTrack(this.trackIndex);
+        return;
+      }
+      if (this.audioPlaying) {
+        player.pause();
+        this.audioPlaying = false;
+        this.audioStatusText = `${track.title} · 已暂停`;
+        updateMediaSession({ title: track.title, artist: track.artist, playing: false, paused: true });
+      } else {
+        await player.resume();
+        this.audioPlaying = true;
+        this.audioStatusText = `正在播放 ${track.title}`;
+        updateMediaSession({ title: track.title, artist: track.artist, playing: true, paused: false });
+      }
+    },
+    async nextDemoTrack() {
+      this.trackIndex = (this.trackIndex + 1) % DEMO_TRACKS.length;
+      await this.startTrack(this.trackIndex);
+    },
+    toggleAudioRate() {
+      this.audioRate = this.audioRate >= 1.5 ? 1 : 1.5;
+      this.audioPlayer?.setRate(this.audioRate);
+      toast(`倍速 ${this.audioRate}x`);
+    },
+    toggleDemoVideo() {
+      const vid = this.$refs.demoVideo as FalconVideoElement | undefined;
+      if (!vid) return;
+      if (this.videoPlaying) {
+        vid.pause();
+        this.videoPlaying = false;
+        updateMediaSession({
+          title: "条形屏 sample.mp4",
+          artist: "OpenFalcon Video",
+          playing: false,
+          paused: true,
+          durationMs: (this.videoDurSec || 4) * 1000,
+          positionMs: this.videoPosSec * 1000,
+          capabilitiesMask: 23,
+        });
+      } else {
+        if (this.audioPlaying) {
+          this.audioPlayer?.pause();
+          this.audioPlaying = false;
+        }
+        this.activeMediaKind = "video";
+        vid.play();
+        this.videoPlaying = true;
+        updateMediaSession({
+          title: "条形屏 sample.mp4",
+          artist: "OpenFalcon Video",
+          playing: true,
+          paused: false,
+          durationMs: (this.videoDurSec || 4) * 1000,
+          positionMs: this.videoPosSec * 1000,
+          capabilitiesMask: 23,
+        });
+      }
+    },
+    restartDemoVideo() {
+      const vid = this.$refs.demoVideo as FalconVideoElement | undefined;
+      if (!vid) return;
+      if (this.audioPlaying) {
+        this.audioPlayer?.pause();
+        this.audioPlaying = false;
+      }
+      this.activeMediaKind = "video";
+      vid.stop();
+      vid.play(0);
+      this.videoPosSec = 0;
+      this.videoPlaying = true;
+      updateMediaSession({
+        title: "条形屏 sample.mp4",
+        artist: "OpenFalcon Video",
+        playing: true,
+        paused: false,
+        durationMs: (this.videoDurSec || 3) * 1000,
+        positionMs: 0,
+        capabilitiesMask: 23,
+      });
+    },
+    onVideoInfo(e: any) {
+      const dur = Number(e?.duration ?? e?.detail?.duration ?? 0);
+      if (dur > 0) this.videoDurSec = dur;
+    },
+    onVideoPos(e: any) {
+      this.videoPosSec = Number(e?.position ?? e?.detail?.position ?? 0) || 0;
+    },
+    onVideoState(e: any) {
+      const st = Number(e?.state ?? e?.detail?.state ?? 0);
+      if (st === 4) {
+        this.videoPlaying = true;
+        this.videoStatusMsg = "";
+      } else if (st === 3 || st === 1) {
+        this.videoPlaying = false;
+      }
+    },
+    onVideoErr(e: any) {
+      this.videoPlaying = false;
+      this.videoStatusMsg = String(e?.msg ?? e?.detail?.msg ?? "解码错误");
+    },
   },
 });
 </script>
@@ -535,5 +890,11 @@ export default definePage({
   column-gap: 8spx;
   row-gap: 8spx;
   margin-bottom: 4spx;
+}
+.videoFrame {
+  width: 216spx;
+  height: 76spx;
+  border-radius: 10spx;
+  background-color: #080a0f;
 }
 </style>

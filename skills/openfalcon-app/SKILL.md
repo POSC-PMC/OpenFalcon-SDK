@@ -37,6 +37,7 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 - **流式网络与下载**：`fetchSSE`、`httpStream`、`downloadToFile`、`request`、`fetchJson`，以及全局 Web API（流式 `fetch` + `body.getReader()`、`AbortController`、`TextDecoder({ stream: true })`、`URL`、`Headers`、`structuredClone`、`crypto`、`navigator.clipboard`、`performance.now`）。
 - **本地存储、数据库与压缩**：`fs`（`readBytesSync`、`writeBytesSync`、`readRangeSync`、`writeRangeSync`、`copyFileSync`、`renameSync`、`getStorageSpace`、`joinPath`）、`kv`（`kvKeys`、`kvHas`、`kvClear`、`createPreferences`、`definePageState`）、`openDatabase`（SQLite3 事务 + `SAVEPOINT` 回滚）、`zip`（`packDir`、`listZip`、`extractZip`）。
 - **系统交互与开发自检**：`openIme`（Promise）、`setKeepScreenOn`/`isKeepScreenOn`、`getMemoryInfo`、`sha256`/`hmacSha256`/`md5`/`randomUUID`、`clipboard`、`createEventBus`、`emitBroadcast`/`onBroadcast`、`inspectAppDom`、`captureViewport`、`getAppLogs`/`getAppErrors`、`validateStripCss`、`installAmr`。
+- **音频、`<video>` 与控制中心**：`createAudioPlayer`、`playAudio`/`pauseAudio`/`resumeAudio`/`stopAudio`/`seekAudio`/`setAudioRate`、Web 全局 `new Audio(src)`（运行时静态集成 `miniaudio`+`stb_vorbis` 兜底 MP3/WAV/FLAC/OGG，`ffmpeg` 可选增强）、`<video src="app://..." poster="..." loop />`、`updateMediaSession`/`onMediaAction`/`clearMediaSession`。
 - **Strip UI (`@openfalcon/ui`)**：`MdScaffold`、`MdNavRail`、`MdTopAppBar`、`MdScroller`、`MdCard`、`MdButton`、`MdIconButton`、`MdChip`、`MdSwitch`、`MdListItem`、`MdLinearProgress`、`MdDivider`、`MdIcon`、`MdTextField`、`MdPromptBar`、`MdCodeView`、`MdDialog`、`MdBadge`、`MdEmptyState`。
 
 详细 API 示例与排障手册见 `docs/`（以及文档站构建产物 `/llms-full.txt`）。

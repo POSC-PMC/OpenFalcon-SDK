@@ -87,6 +87,15 @@
     #of-viewport .of-scroller-h { flex-direction: row; overflow-x: auto; overflow-y: hidden; cursor: grab; }
     #of-viewport .of-scroller-v { flex-direction: column; overflow-y: auto; overflow-x: hidden; }
     #of-viewport .of-image { display: block; flex-shrink: 0; border: 0 solid transparent; pointer-events: none; }
+    #of-viewport .of-video { display: block; flex-shrink: 0; background: #000; border: 0 solid transparent; }
+    .media-bar {
+      display: none; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: 999px; background: #141822; border: 1px solid #2b3244; font-size: 12px;
+    }
+    .media-bar.visible { display: flex; }
+    .media-bar .mc-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e8ecf5; font-weight: 600; }
+    .media-bar .mc-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .media-bar button { padding: 3px 8px; font-size: 12px; border-radius: 6px; }
     #of-overflow-layer {
       position: absolute; inset: 0; pointer-events: none; z-index: 95;
     }
@@ -159,6 +168,15 @@
         <div id="of-overflow-layer"></div>
         <div id="of-toast"></div>
       </div>
+    </div>
+    <div id="media-center-bar" class="media-bar">
+      <span style="color:#8ab4f8;font-weight:700;">控制中心</span>
+      <span id="mc-title" class="mc-title">未在播放</span>
+      <span id="mc-meta" class="mc-meta">00:00</span>
+      <button id="mc-prev" type="button" title="上一曲">⏮</button>
+      <button id="mc-toggle" type="button" title="播放/暂停">⏯</button>
+      <button id="mc-next" type="button" title="下一曲">⏭</button>
+      <button id="mc-stop" type="button" title="停止">⏹</button>
     </div>
     <div id="stage-hint" style="font-size:12px;color:var(--muted);"></div>
   </div>
@@ -276,6 +294,19 @@
             var pw = document.getElementById("pill-wake");
             pw.textContent = detail ? "常亮: 开" : "常亮: 关";
             pw.className = "pill " + (detail ? "on" : "");
+          } else if (type === "mediaSession") {
+            var bar = document.getElementById("media-center-bar");
+            if (bar) {
+              var ms = detail || {};
+              bar.classList.toggle("visible", !!ms.active);
+              document.getElementById("mc-title").textContent =
+                (ms.title || ms.appName || "媒体会话") + (ms.artist ? " · " + ms.artist : "");
+              var pSec = Math.floor((ms.positionMs || 0) / 1000);
+              var dSec = Math.floor((ms.durationMs || 0) / 1000);
+              var stTxt = (ms.playing && !ms.paused) ? "播放中" : (ms.paused ? "已暂停" : "就绪");
+              document.getElementById("mc-meta").textContent =
+                stTxt + " · " + pSec + "s" + (dSec > 0 ? " / " + dSec + "s" : "");
+            }
           } else if (type === "overflow") {
             renderOverflow(detail || []);
           } else if (type === "log") {
@@ -342,6 +373,14 @@
       document.getElementById("btn-scan").onclick = function () {
         window.__OF_SIM_TRIGGER_SCAN__(document.getElementById("inp-scan").value);
       };
+      ["prev", "toggle", "next", "stop"].forEach(function (act) {
+        var btn = document.getElementById("mc-" + act);
+        if (btn) {
+          btn.onclick = function () {
+            window.__OF_NATIVE_MODULES__.openfalcon.dispatchMediaControl(act === "prev" ? "previous" : act, 0);
+          };
+        }
+      });
       document.getElementById("btn-clear-logs").onclick = function (e) {
         e.stopPropagation();
         consoleList.innerHTML = "";

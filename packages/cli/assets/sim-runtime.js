@@ -20,6 +20,22 @@
     tmpFs: Object.create(null),
     memKv: Object.create(null),
     blobUrls: Object.create(null),
+    mediaSession: {
+      active: false,
+      playing: false,
+      paused: false,
+      appId: "",
+      appName: "",
+      title: "",
+      artist: "",
+      coverUri: "",
+      positionMs: 0,
+      durationMs: 0,
+      rate: 1,
+      explicitSdk: false,
+    },
+    mediaActionHandler: null,
+    activeVideoEl: null,
     rootVm: null,
     pageVm: null,
     hooks: {},
@@ -303,6 +319,7 @@
   // ---------- Virtual File System (app://, data://, tmp://, shared://) ----------
   function normalizeUri(raw) {
     var s = String(raw || "");
+    if (s.indexOf("bundle://") === 0) s = "app://" + s.slice(9);
     var m = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(.*)$/.exec(s);
     var prefix = m ? m[1] : "data://";
     var body = m ? m[2] : s.replace(/^\/+/, "");
@@ -1048,7 +1065,7 @@
       "openfalcon", "spx", "virtual_fs", "fs", "sqlite", "zip", "zip.pack",
       "crypto", "crypto.sha256", "crypto.hmac", "http", "http.stream", "http.download",
       "kv", "canvas.2d", "grip.flip180", "clipboard", "wakelock", "dev.inspector",
-      "broadcast", "ime.prompt", "ai.aid",
+      "broadcast", "ime.prompt", "ai.aid", "soundPlayer", "media.session", "video",
     ];
     if (preset.supportsLeftHandMode) caps.push("hand.left");
     if (preset.maxIdleBackgroundApps > 0) caps.push("background.multiTask");
@@ -1232,10 +1249,297 @@
         wifi: { enabled: true, connected: true, ssid: "Simulator-WiFi" },
         bluetooth: { supported: true, enabled: false, connected: false, deviceName: "", deviceMac: "" },
         audioRoute: { kind: "speaker", deviceName: "扬声器 (Sim)", btConnected: false, manualSpeakerOverride: false },
-        mediaSession: { active: false, playing: false, title: "", artist: "" },
+        mediaSession: Object.assign({}, SIM.mediaSession),
       };
     },
+    updateMediaSession: function (meta) {
+      if (!meta || typeof meta !== "object") return false;
+      var ms = SIM.mediaSession;
+      ms.active = true;
+      ms.explicitSdk = true;
+      ms.appId = SIM.appId;
+      ms.appName = (SIM.manifest && SIM.manifest.appName) || SIM.appId;
+      if (typeof meta.title === "string") ms.title = meta.title;
+      if (typeof meta.artist === "string") ms.artist = meta.artist;
+      if (typeof meta.coverUri === "string") ms.coverUri = meta.coverUri;
+      if (typeof meta.durationMs === "number") ms.durationMs = Math.max(0, meta.durationMs);
+      if (typeof meta.positionMs === "number") ms.positionMs = Math.max(0, meta.positionMs);
+      if (typeof meta.rate === "number" && meta.rate > 0) ms.rate = meta.rate;
+      if (typeof meta.playing === "boolean") ms.playing = meta.playing;
+      if (typeof meta.paused === "boolean") ms.paused = meta.paused;
+      else if (typeof meta.playing === "boolean") ms.paused = !meta.playing;
+      emitSimEvent("mediaSession", Object.assign({}, ms));
+      return true;
+    },
+    clearMediaSession: function () {
+      SIM.mediaSession = {
+        active: false, playing: false, paused: false,
+        appId: "", appName: "", title: "", artist: "", coverUri: "",
+        positionMs: 0, durationMs: 0, rate: 1, explicitSdk: false,
+      };
+      emitSimEvent("mediaSession", Object.assign({}, SIM.mediaSession));
+      return true;
+    },
+    getMediaSession: function () {
+      return Object.assign({}, SIM.mediaSession);
+    },
+    onMediaAction: function (fn) {
+      SIM.mediaActionHandler = typeof fn === "function" ? fn : null;
+    },
+    dispatchMediaControl: function (action, seekMs) {
+      var act = String(action || "toggle").toLowerCase();
+      if (act === "toggle") {
+        act = (SIM.mediaSession.playing && !SIM.mediaSession.paused) ? "pause" : "play";
+      }
+      var beforeAudioUuid = SIM._soundUuid || "";
+      var beforeAudioPaused = SIM._soundAudio ? SIM._soundAudio.paused : true;
+      if (typeof SIM.mediaActionHandler === "function") {
+        try {
+          SIM.mediaActionHandler(act, Number(seekMs) || 0);
+        } catch (e) {
+          pushError("onMediaAction", e && e.stack ? e.stack : String(e));
+        }
+      }
+      var afterAudioUuid = SIM._soundUuid || "";
+      var afterAudioPaused = SIM._soundAudio ? SIM._soundAudio.paused : true;
+      var jsHandledAudio = (beforeAudioUuid !== afterAudioUuid) || (beforeAudioPaused !== afterAudioPaused);
+      if (!jsHandledAudio && SIM._soundActive && soundPlayerMod) {
+        if (act === "pause") soundPlayerMod.pause(afterAudioUuid);
+        else if (act === "play") soundPlayerMod.resume(afterAudioUuid);
+        else if (act === "stop") soundPlayerMod.stop(afterAudioUuid);
+        else if (act === "seek") soundPlayerMod.seek(afterAudioUuid, Number(seekMs) || 0);
+        return true;
+      }
+      if (!jsHandledAudio && SIM.activeVideoEl) {
+        var v = SIM.activeVideoEl;
+        if (act === "pause") v.pause();
+        else if (act === "play") { v.play().catch(function () {}); }
+        else if (act === "stop") { v.pause(); v.currentTime = 0; }
+        else if (act === "seek") { v.currentTime = Math.max(0, (Number(seekMs) || 0) / 1000); }
+        return true;
+      }
+      return true;
+    },
   };
+
+  function updateImplicitMediaSession(playing, paused, titleHint, posMs, durMs, rate) {
+    var ms = SIM.mediaSession;
+    ms.active = Boolean(playing || paused || ms.explicitSdk);
+    ms.appId = SIM.appId;
+    ms.appName = (SIM.manifest && SIM.manifest.appName) || SIM.appId;
+    ms.playing = Boolean(playing);
+    ms.paused = Boolean(paused);
+    if (!ms.title && titleHint) ms.title = titleHint;
+    if (typeof posMs === "number" && posMs >= 0) ms.positionMs = Math.round(posMs);
+    if (typeof durMs === "number" && durMs > 0) ms.durationMs = Math.round(durMs);
+    if (typeof rate === "number" && rate > 0) ms.rate = rate;
+    if (!ms.active) {
+      ms.title = ""; ms.artist = ""; ms.positionMs = 0; ms.durationMs = 0;
+    }
+    emitSimEvent("mediaSession", Object.assign({}, ms));
+  }
+
+  var soundListeners = Object.create(null);
+  function emitSoundEv(evName, uuid, payload) {
+    var list = soundListeners[evName];
+    if (!list || !list.length) return;
+    list.slice().forEach(function (fn) {
+      try { fn(uuid, payload); } catch (e) { pushError("soundPlayer:" + evName, e); }
+    });
+  }
+
+  var soundPlayerMod = (function () {
+    var seq = 1;
+    var masterVol = 1;
+    var curAudio = null;
+    var curUuid = "";
+    var curSrc = "";
+    var curLoop = false;
+    var curRate = 1;
+    var lastTimeEmitMs = 0;
+
+    function syncAudioToSim() {
+      SIM._soundAudio = curAudio;
+      SIM._soundUuid = curUuid;
+      SIM._soundActive = Boolean(curAudio && curUuid);
+    }
+
+    function stopCurrent() {
+      if (curAudio) {
+        try { curAudio.pause(); } catch (_) {}
+        curAudio.onloadedmetadata = null;
+        curAudio.ontimeupdate = null;
+        curAudio.onended = null;
+        curAudio.onerror = null;
+        curAudio = null;
+      }
+      curUuid = "";
+      curSrc = "";
+      syncAudioToSim();
+      updateImplicitMediaSession(false, false);
+    }
+
+    return {
+      playFile: function (optsOrSrc, posMsArg, rateArg) {
+        var opts = (typeof optsOrSrc === "string")
+          ? { src: optsOrSrc, startPosition: posMsArg || 0, rate: rateArg || 1 }
+          : (optsOrSrc || {});
+        var rawSrc = opts.src || opts.url || opts.path || opts.filePath || opts.file || "";
+        if (!rawSrc) {
+          var errObj = { error: "empty audio source", message: "empty audio source" };
+          if (typeof opts.fail === "function") opts.fail(errObj);
+          return "";
+        }
+        stopCurrent();
+        var resolved = resolveVirtualMediaUrl(rawSrc);
+        var uuid = "sim-sp-" + (seq++);
+        curUuid = uuid;
+        curSrc = String(rawSrc);
+        curLoop = Boolean(opts.loop);
+        curRate = Math.max(0.25, Math.min(4.0, Number(opts.rate || 1) || 1));
+        var vol = typeof opts.volume === "number" ? Math.max(0, Math.min(1, opts.volume > 1 ? opts.volume / 100 : opts.volume)) : masterVol;
+        var a = new g.Audio(resolved);
+        a.loop = curLoop;
+        a.volume = vol;
+        a.playbackRate = curRate;
+        curAudio = a;
+        syncAudioToSim();
+
+        var startPosSec = Math.max(0, Number(opts.startPosition || opts.position || opts.startMs || 0) / 1000);
+        var titleHint = String(rawSrc).indexOf("data:") === 0 ? "音频片段" : String(rawSrc).split("/").pop().split("?")[0];
+        updateImplicitMediaSession(true, false, titleHint, startPosSec * 1000, 0, curRate);
+
+        a.onloadedmetadata = function () {
+          if (curUuid !== uuid) return;
+          var durMs = isFinite(a.duration) && a.duration > 0 ? Math.round(a.duration * 1000) : 0;
+          if (startPosSec > 0 && a.duration > startPosSec) a.currentTime = startPosSec;
+          updateImplicitMediaSession(!a.paused, a.paused, titleHint, a.currentTime * 1000, durMs, a.playbackRate);
+          var payload = { uuid: uuid, id: uuid, durationMs: durMs, duration: durMs, position: Math.round(a.currentTime * 1000) };
+          emitSoundEv("loadedmetadata", uuid, payload);
+          emitSoundEv("info", uuid, payload);
+        };
+        a.ontimeupdate = function () {
+          if (curUuid !== uuid) return;
+          var now = Date.now();
+          if (now - lastTimeEmitMs < 250) return;
+          lastTimeEmitMs = now;
+          var posMs = Math.round((a.currentTime || 0) * 1000);
+          var durMs = isFinite(a.duration) && a.duration > 0 ? Math.round(a.duration * 1000) : 0;
+          updateImplicitMediaSession(!a.paused, a.paused, titleHint, posMs, durMs, a.playbackRate);
+          emitSoundEv("timeupdate", uuid, { uuid: uuid, id: uuid, position: posMs, positionMs: posMs, durationMs: durMs, duration: durMs });
+        };
+        a.onended = function () {
+          if (curUuid !== uuid || curLoop) return;
+          var posMs = Math.round((a.currentTime || 0) * 1000);
+          curUuid = "";
+          curAudio = null;
+          syncAudioToSim();
+          updateImplicitMediaSession(false, false);
+          emitSoundEv("playFinished", uuid, { uuid: uuid, id: uuid, position: posMs, state: "stopped" });
+        };
+        a.onerror = function () {
+          if (curUuid !== uuid) return;
+          curUuid = "";
+          curAudio = null;
+          syncAudioToSim();
+          updateImplicitMediaSession(false, false);
+          emitSoundEv("playError", uuid, { uuid: uuid, id: uuid, state: "error", error: "audio decode failed", message: "audio decode failed" });
+        };
+
+        var p = a.play();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            if (typeof opts.success === "function") opts.success(uuid);
+          }).catch(function (err) {
+            var msg = (err && err.message) || "audio play rejected";
+            if (typeof opts.fail === "function") opts.fail({ error: msg, message: msg });
+          });
+        } else {
+          if (typeof opts.success === "function") opts.success(uuid);
+        }
+        return uuid;
+      },
+      play: function (a, b, c) { return this.playFile(a, b, c); },
+      playUrl: function (a, b, c) { return this.playFile(a, b, c); },
+      start: function (a, b, c) { return this.playFile(a, b, c); },
+      pause: function (uuid) {
+        if (!curAudio || (uuid && uuid !== curUuid)) return false;
+        curAudio.pause();
+        var durMs = isFinite(curAudio.duration) ? Math.round(curAudio.duration * 1000) : 0;
+        updateImplicitMediaSession(false, true, "", Math.round((curAudio.currentTime || 0) * 1000), durMs, curAudio.playbackRate);
+        return true;
+      },
+      resume: function (uuid) {
+        if (!curAudio || (uuid && uuid !== curUuid)) return false;
+        curAudio.play().catch(function () {});
+        var durMs = isFinite(curAudio.duration) ? Math.round(curAudio.duration * 1000) : 0;
+        updateImplicitMediaSession(true, false, "", Math.round((curAudio.currentTime || 0) * 1000), durMs, curAudio.playbackRate);
+        return true;
+      },
+      stop: function (uuid) {
+        if (!curAudio || (uuid && uuid !== curUuid)) return false;
+        stopCurrent();
+        return true;
+      },
+      seek: function (uuidOrPos, maybePos) {
+        if (!curAudio) return false;
+        var posMs = typeof uuidOrPos === "number" ? uuidOrPos : Number(maybePos || 0);
+        curAudio.currentTime = Math.max(0, posMs / 1000);
+        return true;
+      },
+      seekTo: function (a, b) { return this.seek(a, b); },
+      setRate: function (uuidOrRate, maybeRate) {
+        var r = typeof uuidOrRate === "number" ? uuidOrRate : Number(maybeRate || 1);
+        curRate = Math.max(0.25, Math.min(4.0, r || 1));
+        if (curAudio) curAudio.playbackRate = curRate;
+        return Boolean(curAudio);
+      },
+      setPlaybackRate: function (a, b) { return this.setRate(a, b); },
+      setSpeed: function (a, b) { return this.setRate(a, b); },
+      setLoop: function (uuidOrLoop, maybeLoop) {
+        var lp = typeof uuidOrLoop === "boolean" ? uuidOrLoop : Boolean(maybeLoop);
+        curLoop = lp;
+        if (curAudio) curAudio.loop = lp;
+        return Boolean(curAudio);
+      },
+      setVolume: function (v) {
+        var nv = Number(v);
+        if (!isFinite(nv)) nv = 1;
+        masterVol = Math.max(0, Math.min(1, nv > 1 ? nv / 100 : nv));
+        if (curAudio) curAudio.volume = masterVol;
+        return true;
+      },
+      getVolume: function () { return masterVol; },
+      isPlaying: function () { return Boolean(curAudio && !curAudio.paused); },
+      getPosition: function () { return curAudio ? Math.round((curAudio.currentTime || 0) * 1000) : 0; },
+      getCurrentTime: function () { return this.getPosition(); },
+      getDuration: function () { return (curAudio && isFinite(curAudio.duration)) ? Math.round(curAudio.duration * 1000) : 0; },
+      getStatus: function () {
+        return {
+          active: Boolean(curAudio && curUuid),
+          playing: Boolean(curAudio && !curAudio.paused),
+          paused: Boolean(curAudio && curAudio.paused),
+          loop: curLoop,
+          uuid: curUuid,
+          appid: SIM.appId,
+          source: curSrc.indexOf("data:") === 0 ? "data:audio/*" : curSrc,
+          positionMs: curAudio ? Math.round((curAudio.currentTime || 0) * 1000) : 0,
+          durationMs: (curAudio && isFinite(curAudio.duration)) ? Math.round(curAudio.duration * 1000) : 0,
+          rate: curRate,
+          volume: masterVol,
+        };
+      },
+      getState: function () { return this.getStatus(); },
+      on: function (ev, fn) {
+        if (typeof fn !== "function") return;
+        (soundListeners[ev] = soundListeners[ev] || []).push(fn);
+      },
+      off: function (ev, fn) {
+        if (!soundListeners[ev]) return;
+        soundListeners[ev] = soundListeners[ev].filter(function (f) { return f !== fn; });
+      },
+    };
+  })();
 
   var scanMod = {
     on: function (ev, fn) {
@@ -1261,6 +1565,10 @@
     fetch: httpMod,
     ocr: scanMod,
     scan: scanMod,
+    soundPlayer: soundPlayerMod,
+    sound_player: soundPlayerMod,
+    audioPlayer: soundPlayerMod,
+    mediaPlayer: soundPlayerMod,
     global: {
       startTextEdit: function (opts, cb) {
         openfalconMod.openIme(opts).then(function (res) {
@@ -1338,16 +1646,34 @@
     return out;
   }
 
+  function inferDataMime(pathStr) {
+    var s = String(pathStr || "").toLowerCase().split("?")[0];
+    if (s.endsWith(".mp4") || s.endsWith(".m4v")) return "video/mp4";
+    if (s.endsWith(".webm")) return "video/webm";
+    if (s.endsWith(".mp3")) return "audio/mpeg";
+    if (s.endsWith(".wav")) return "audio/wav";
+    if (s.endsWith(".ogg")) return "audio/ogg";
+    if (s.endsWith(".flac")) return "audio/flac";
+    if (s.endsWith(".m4a")) return "audio/mp4";
+    if (s.endsWith(".webp")) return "image/webp";
+    if (s.endsWith(".gif")) return "image/gif";
+    if (s.endsWith(".jpg") || s.endsWith(".jpeg")) return "image/jpeg";
+    return "image/png";
+  }
+
   function resolveVirtualMediaUrl(src) {
     var s = String(src || "");
+    if (s.indexOf("bundle://") === 0) {
+      return "/__of_app__/" + s.slice(9).replace(/^\/+/, "");
+    }
     if (s.indexOf("app://") === 0) {
-      return "/__of_app__/" + s.slice(6);
+      return "/__of_app__/" + s.slice(6).replace(/^\/+/, "");
     }
     if (s.indexOf("data://") === 0 || s.indexOf("tmp://") === 0 || s.indexOf("shared://") === 0) {
       if (SIM.blobUrls[s]) return SIM.blobUrls[s];
       var rec = readVfsEntry(s);
       if (rec && rec.b64) {
-        var url = "data:image/png;base64," + rec.b64;
+        var url = "data:" + inferDataMime(s) + ";base64," + rec.b64;
         SIM.blobUrls[s] = url;
         return url;
       }
@@ -1406,6 +1732,84 @@
         if (d.attrs.src) d.attrs.src = resolveVirtualMediaUrl(d.attrs.src);
         var resz = d.attrs.resize || "contain";
         d.style = Object.assign({ objectFit: resz === "stretch" ? "fill" : resz }, d.style || {});
+      } else if (tag === "video") {
+        outTag = "video";
+        baseClasses.push("of-video");
+        var rawVidSrc = d.attrs.src || "";
+        if (rawVidSrc) d.attrs.src = resolveVirtualMediaUrl(rawVidSrc);
+        if (d.attrs.poster) d.attrs.poster = resolveVirtualMediaUrl(d.attrs.poster);
+        d.attrs.playsinline = true;
+        var vResz = d.attrs.resize || "contain";
+        d.style = Object.assign({ objectFit: vResz === "stretch" ? "fill" : vResz }, d.style || {});
+        var prevHook = d.hook || {};
+        var origInsert = prevHook.insert;
+        d.hook = Object.assign({}, prevHook, {
+          insert: function (vnode) {
+            if (typeof origInsert === "function") origInsert(vnode);
+            var el = vnode && vnode.elm;
+            if (!el || el._ofVideoHooked) return;
+            el._ofVideoHooked = true;
+            SIM.activeVideoEl = el;
+            var titleHint = String(rawVidSrc || "").split("/").pop().split("?")[0] || "视频播放";
+            function emitCustom(evName, detail) {
+              var ev = new CustomEvent(evName, { detail: detail });
+              if (detail && typeof detail === "object") Object.assign(ev, detail);
+              el.dispatchEvent(ev);
+            }
+            var origPlay = el.play.bind(el);
+            el.play = function (posSec) {
+              if (typeof posSec === "number" && isFinite(posSec) && posSec > 0) el.currentTime = posSec;
+              return origPlay().catch(function (err) {
+                emitCustom("error", { code: -1, msg: (err && err.message) || "video play blocked" });
+              });
+            };
+            el.resume = function () { return el.play(); };
+            el.stop = function () {
+              el.pause();
+              el.currentTime = 0;
+              updateImplicitMediaSession(false, false);
+              emitCustom("state", { state: 1 });
+            };
+            el.seekto = function (sec) { el.currentTime = Math.max(0, Number(sec) || 0); };
+            el.seek = el.seekto;
+            el.setRate = function (r) {
+              var nr = Math.max(0.5, Math.min(2.0, Number(r) || 1));
+              el.playbackRate = nr;
+            };
+            el.getRate = function () { return el.playbackRate || 1; };
+            el.addEventListener("loadedmetadata", function () {
+              var dur = Math.round(el.duration || 0);
+              emitCustom("info", { duration: dur, width: el.videoWidth || 0, height: el.videoHeight || 0 });
+            });
+            el.addEventListener("play", function () {
+              SIM.activeVideoEl = el;
+              updateImplicitMediaSession(true, false, titleHint, (el.currentTime || 0) * 1000, (el.duration || 0) * 1000, el.playbackRate || 1);
+              emitCustom("state", { state: 4 });
+            });
+            el.addEventListener("pause", function () {
+              if (el.ended) return;
+              updateImplicitMediaSession(false, true, titleHint, (el.currentTime || 0) * 1000, (el.duration || 0) * 1000, el.playbackRate || 1);
+              emitCustom("state", { state: 3 });
+            });
+            el.addEventListener("timeupdate", function () {
+              var posSec = Math.floor(el.currentTime || 0);
+              updateImplicitMediaSession(!el.paused, el.paused, titleHint, (el.currentTime || 0) * 1000, (el.duration || 0) * 1000, el.playbackRate || 1);
+              emitCustom("position", { position: posSec });
+            });
+            el.addEventListener("ended", function () {
+              updateImplicitMediaSession(false, false);
+              emitCustom("state", { state: 1 });
+              emitCustom("complete", {});
+            });
+            el.addEventListener("error", function () {
+              updateImplicitMediaSession(false, false);
+              emitCustom("error", { code: -1, msg: "video playback error" });
+            });
+          },
+          destroy: function () {
+            if (typeof prevHook.destroy === "function") prevHook.destroy.apply(this, arguments);
+          },
+        });
       } else if (tag === "div" || tag === "cell" || tag === "list" || tag === "header") {
         outTag = "div";
         baseClasses.push("of-box");
