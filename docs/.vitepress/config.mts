@@ -57,11 +57,12 @@ export default defineConfig({
         ],
       },
       {
-        text: "SDK 与运行时 API (v0.3.0 / API 2)",
+        text: "SDK 与运行时 API (v0.4.0 / API 3)",
         items: [
           { text: "Web 标准全局能力 (fetch / Abort / Crypto)", link: "/api/web-globals" },
           { text: "网络流式 SSE、文件下载与 AI 扫描", link: "/api/net-and-ai" },
           { text: "音频播放、<video> 与媒体控制中心", link: "/api/media-audio-video" },
+          { text: "跨应用 Intent 与 storage:// 公共存储", link: "/api/intents-and-storage" },
           { text: "文件系统、KV 偏好设置、SQLite 与 ZIP", link: "/api/data-sqlite-zip" },
           { text: "常亮锁、IME、内存、剪贴板、广播与通知", link: "/api/device-system" },
           { text: "开发期自检 (DOM 越界 / 截屏 / 日志)", link: "/api/dev-inspector" },

@@ -276,10 +276,13 @@ import {
   isKeepScreenOn,
   listZip,
   mkdirSync,
+  onIntent,
   onMediaAction,
   onScanResult,
   openDatabase,
   packDir,
+  queryIntentHandlers,
+  readRangeSync,
   sha256,
   setKeepScreenOn,
   statSync,
@@ -288,6 +291,7 @@ import {
   writeTextSync,
   type AudioPlayerInstance,
   type FalconVideoElement,
+  type IntentPayload,
   type MediaControlAction,
 } from "@openfalcon/sdk";
 import {
@@ -394,6 +398,8 @@ export default definePage({
       memSummary: "正在读取...",
       storageFreeText: "-- MB",
       offScan: null as null | (() => void),
+      offIntent: null as null | (() => void),
+      lastIntentNote: "",
       audioPlayer: null as AudioPlayerInstance | null,
       trackIndex: 0,
       audioPlaying: false,
@@ -431,6 +437,20 @@ export default definePage({
     this.refreshSysStats();
     this.offScan = onScanResult((ev) => {
       if (ev.text) this.lastScan = ev.text;
+    });
+    this.offIntent = onIntent((intent: IntentPayload) => {
+      let preview = "";
+      if (intent.uri) {
+        try {
+          const head = readRangeSync(intent.uri, { offset: 0, length: 48 });
+          preview = head.length > 0 ? ` · ${head.length}B` : "";
+        } catch {
+          // ignore unreadable URI
+        }
+      }
+      this.lastIntentNote = `[${intent.action}] ${intent.uri || intent.title} (${intent.uriScope})${preview}`;
+      this.labSummary = `Intent: ${intent.title || intent.fileName || intent.uri}`;
+      toast(`收到跨应用请求: ${intent.fileName || intent.title || intent.action}`);
     });
     const player = createAudioPlayer({
       loop: false,
@@ -515,6 +535,7 @@ export default definePage({
   beforeDestroy() {
     this.persist();
     if (this.offScan) this.offScan();
+    if (this.offIntent) this.offIntent();
     onMediaAction(null);
     if (this.audioPlayer) {
       this.audioPlayer.dispose();
@@ -596,9 +617,11 @@ export default definePage({
         writeTextSync("tmp://lab_pack/hash.txt", digest);
         const zipRes = await packDir("tmp://lab_pack", "tmp://lab_pack.zip");
         const entries = await listZip("tmp://lab_pack.zip");
+        writeTextSync("storage://Documents/starter_note.txt", `OpenFalcon ${digest.slice(0, 12)}`);
+        const handlers = queryIntentHandlers({ action: "view", uri: "storage://Documents/starter_note.txt" });
         const ms = Math.round(((globalThis as any).performance?.now?.() ?? Date.now()) - t0);
-        this.labSummary = `DB ${rows.length} 行 · SHA256 ${digest.slice(0, 8)} · ZIP ${entries.length}项/${zipRes.bytesWritten}B (${ms}ms)`;
-        toast("SQLite + Crypto + ZIP 通过");
+        this.labSummary = `DB ${rows.length} 行 · ZIP ${entries.length}项/${zipRes.bytesWritten}B · Intent ${handlers.length}个 (${ms}ms)`;
+        toast("SQLite + Crypto + ZIP + Storage 通过");
       } catch (err: any) {
         this.labSummary = `失败: ${err?.message ?? err}`;
       }

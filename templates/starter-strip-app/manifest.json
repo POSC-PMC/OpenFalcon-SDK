@@ -7,6 +7,15 @@
     "minApiLevel": 1,
     "designHeight": 240,
     "openSource": true,
-    "permissions": ["dev.inspector"]
+    "permissions": ["dev.inspector"],
+    "intents": [
+      {
+        "actions": ["view"],
+        "extensions": [".txt", ".md"],
+        "mimeTypes": ["text/*"],
+        "page": "index",
+        "label": "示例查看器"
+      }
+    ]
   }
 }

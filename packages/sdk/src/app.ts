@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import type { CreateElementFn, StripStyleSheet } from "@openfalcon/types";
+import type { CreateElementFn, IntentPayload, StripStyleSheet } from "@openfalcon/types";
+import { onIntent as registerSdkIntentListener } from "./intent.js";
 
 export interface AppDefinition {
   name: string;
@@ -7,6 +8,7 @@ export interface AppDefinition {
   pages: Record<string, () => Promise<any>>;
   styles?: StripStyleSheet;
   onLaunch?: (opts: { page?: string }) => void | Promise<void>;
+  onIntent?: (intent: IntentPayload) => void | Promise<void>;
   onShow?: (opts: { page?: string }) => void | Promise<void>;
   onHide?: () => void;
   onDestroy?: () => void;
@@ -50,6 +52,11 @@ export function defineApp(config: AppDefinition): any {
       const mod = await loader();
       return mod?.default ?? mod;
     };
+  }
+  if (typeof config.onIntent === "function") {
+    registerSdkIntentListener((intent) => {
+      void config.onIntent?.(intent);
+    });
   }
 
   return SdkApp;

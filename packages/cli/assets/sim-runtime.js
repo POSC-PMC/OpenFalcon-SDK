@@ -15,6 +15,12 @@
     errors: [],
     listeners: Object.create(null),
     broadcastListeners: Object.create(null),
+    intentListeners: [],
+    pendingIntent: null,
+    lastIntent: null,
+    intentDefaults: Object.create(null),
+    uriGrants: Object.create(null),
+    pendingIntentResultResolve: null,
     scanListeners: [],
     clipboardText: "",
     tmpFs: Object.create(null),
@@ -334,14 +340,45 @@
     return { uri: prefix + stack.join("/"), scheme: prefix, rel: stack.join("/") };
   }
 
-  function lsPrefix() {
+  function lsPrefix(scheme) {
+    if (scheme === "storage://" || scheme === "shared://") {
+      return "__of_sim_public_fs_v1:";
+    }
     return "__of_sim_fs_v1:" + SIM.appId + ":";
   }
+
+  function resolveGrantEntry(grantUri) {
+    var s = String(grantUri || "");
+    if (s.indexOf("grant://") !== 0) return null;
+    var rest = s.slice(8);
+    var tok = rest.split("/")[0];
+    return tok ? SIM.uriGrants[tok] || null : null;
+  }
+
+  function seedDefaultPublicFiles() {
+    try {
+      var k = lsPrefix("storage://") + "storage://Documents/sample-novel.txt";
+      if (!localStorage.getItem(k)) {
+        var dirK = lsPrefix("storage://") + "storage://Documents";
+        if (!localStorage.getItem(dirK)) {
+          localStorage.setItem(dirK, JSON.stringify({ isDir: true, mtimeMs: Date.now(), size: 0 }));
+        }
+        var sampleText = "第一章 云端启程\n这是保存在词典笔 MTP 公共存储区 storage://Documents/sample-novel.txt 的示例文档。\n\n第二章 分片续读\n支持按 byteOffset 与 sha256 指纹持久化书架与阅读进度。\n";
+        var b64 = bytesToBase64(encUtf8.encode(sampleText));
+        localStorage.setItem(k, JSON.stringify({ isDir: false, b64: b64, mtimeMs: Date.now(), size: sampleText.length }));
+      }
+    } catch (_) {}
+  }
+  seedDefaultPublicFiles();
 
   function readVfsEntry(uri) {
     var norm = normalizeUri(uri);
     if (norm.scheme === "tmp://") {
       return SIM.tmpFs[norm.uri] || null;
+    }
+    if (norm.scheme === "grant://") {
+      var ge = resolveGrantEntry(norm.uri);
+      return ge ? readVfsEntry(ge.sourceUri) : null;
     }
     if (norm.scheme === "app://") {
       try {
@@ -359,7 +396,7 @@
       return null;
     }
     try {
-      var raw = localStorage.getItem(lsPrefix() + norm.uri);
+      var raw = localStorage.getItem(lsPrefix(norm.scheme) + norm.uri);
       return raw ? JSON.parse(raw) : null;
     } catch (_) {
       return null;
@@ -372,9 +409,14 @@
       SIM.tmpFs[norm.uri] = rec;
       return true;
     }
+    if (norm.scheme === "grant://") {
+      var ge = resolveGrantEntry(norm.uri);
+      if (!ge || !ge.writable) return false;
+      return writeVfsEntry(ge.sourceUri, rec);
+    }
     if (norm.scheme === "app://") return false;
     try {
-      localStorage.setItem(lsPrefix() + norm.uri, JSON.stringify(rec));
+      localStorage.setItem(lsPrefix(norm.scheme) + norm.uri, JSON.stringify(rec));
       return true;
     } catch (_) {
       return false;
@@ -391,8 +433,8 @@
       });
       return true;
     }
-    if (norm.scheme === "app://") return false;
-    var lPfx = lsPrefix();
+    if (norm.scheme === "app://" || norm.scheme === "grant://") return false;
+    var lPfx = lsPrefix(norm.scheme);
     localStorage.removeItem(lPfx + norm.uri);
     var toDel = [];
     for (var i = 0; i < localStorage.length; i++) {
@@ -436,7 +478,7 @@
       collectKeys(Object.keys(SIM.tmpFs));
     } else if (norm.scheme !== "app://") {
       var keys = [];
-      var lPfx = lsPrefix();
+      var lPfx = lsPrefix(norm.scheme);
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
         if (k && k.indexOf(lPfx) === 0) keys.push(k.slice(lPfx.length));
@@ -463,7 +505,7 @@
     if (norm.scheme === "tmp://") {
       scan(Object.keys(SIM.tmpFs), function (u) { return SIM.tmpFs[u]; });
     } else if (norm.scheme !== "app://") {
-      var lPfx = lsPrefix();
+      var lPfx = lsPrefix(norm.scheme);
       var keys = [];
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
@@ -1065,7 +1107,7 @@
       "openfalcon", "spx", "virtual_fs", "fs", "sqlite", "zip", "zip.pack",
       "crypto", "crypto.sha256", "crypto.hmac", "http", "http.stream", "http.download",
       "kv", "canvas.2d", "grip.flip180", "clipboard", "wakelock", "dev.inspector",
-      "broadcast", "ime.prompt", "ai.aid", "soundPlayer", "media.session", "video",
+      "broadcast", "ime.prompt", "intent", "storage.public", "ai.aid", "soundPlayer", "media.session", "video",
     ];
     if (preset.supportsLeftHandMode) caps.push("hand.left");
     if (preset.maxIdleBackgroundApps > 0) caps.push("background.multiTask");
@@ -1126,8 +1168,8 @@
     var p = SIM.preset || { boardId: "youdao-x3s", platformId: "x3s_platform", shortModel: "Youdao X3S", deviceModel: "Youdao X3S", width: 800, height: 254, tier: "pro", supportsLeftHandMode: true, jsHeapLimitMB: 96, maxIdleBackgroundApps: 2, imageCacheMaxMB: 32 };
     return {
       engine: "OpenFalcon",
-      version: "0.3.0",
-      apiLevel: 2,
+      version: "0.4.0",
+      apiLevel: 3,
       tier: p.tier,
       boardId: p.boardId,
       platformId: p.platformId,
@@ -1320,6 +1362,184 @@
       }
       return true;
     },
+    queryIntentHandlers: function (req) {
+      var r = req || {};
+      var action = String(r.action || "view").toLowerCase();
+      var uri = String(r.uri || "");
+      var ext = "";
+      if (r.extension) ext = String(r.extension).toLowerCase();
+      else if (uri) {
+        var dot = uri.split("?")[0].lastIndexOf(".");
+        if (dot > 0) ext = uri.split("?")[0].slice(dot).toLowerCase();
+      }
+      var handlers = [];
+      var mfIntents = (SIM.manifest && SIM.manifest.openfalcon && SIM.manifest.openfalcon.intents) || [];
+      if (Array.isArray(mfIntents) && mfIntents.length > 0) {
+        for (var i = 0; i < mfIntents.length; i++) {
+          var flt = mfIntents[i] || {};
+          var acts = Array.isArray(flt.actions) ? flt.actions.map(function (a) { return String(a).toLowerCase(); }) : [];
+          if (acts.length && acts.indexOf("*") < 0 && acts.indexOf(action) < 0) continue;
+          var exts = Array.isArray(flt.extensions) ? flt.extensions.map(function (e) { return String(e).toLowerCase(); }) : [];
+          if (exts.length && exts.indexOf("*") < 0 && ext && exts.indexOf(ext) < 0) continue;
+          handlers.push({
+            appid: SIM.appId,
+            appName: (SIM.manifest && SIM.manifest.appName) || SIM.appId,
+            icon: "",
+            page: flt.page || "index",
+            label: flt.label || "当前调试应用",
+            priority: Number(flt.priority || 0),
+            isDefault: Boolean(SIM.intentDefaults[action + ":" + (ext || "*")] === SIM.appId),
+          });
+          break;
+        }
+      }
+      if (action === "pick") {
+        handlers.push({
+          appid: "org.openpen.sim.files",
+          appName: "Web 模拟器文件选取器",
+          icon: "",
+          page: "index",
+          label: "选择本地 / storage:// 文件",
+          priority: 0,
+          isDefault: false,
+        });
+      }
+      return handlers;
+    },
+    startIntent: function (req) {
+      var r = req || {};
+      var action = String(r.action || "view").toLowerCase();
+      var rawUri = String(r.uri || "");
+      var outUri = rawUri;
+      var uriScope = rawUri.indexOf("storage://") === 0 || rawUri.indexOf("shared://") === 0 ? "storage" : (rawUri ? "external" : "none");
+      if (rawUri.indexOf("data://") === 0 || rawUri.indexOf("tmp://") === 0 || rawUri.indexOf("app://") === 0) {
+        var tok = "simgrant_" + Math.random().toString(16).slice(2, 10);
+        var fName = rawUri.split("/").pop() || "file";
+        SIM.uriGrants[tok] = {
+          token: tok,
+          fileName: fName,
+          sourceUri: rawUri,
+          ownerAppId: SIM.appId,
+          writable: Boolean(r.grantWrite) && rawUri.indexOf("app://") !== 0,
+          allowPersist: Boolean(r.allowPersist !== false) && rawUri.indexOf("data://") === 0,
+          persisted: false,
+        };
+        outUri = "grant://" + tok + "/" + fName;
+        uriScope = rawUri.indexOf("data://") === 0 ? "grant" : "transient";
+      }
+      if (action === "pick" && (!r.targetAppId || r.targetAppId === "org.openpen.sim.files") && !r.includeSelf) {
+        if (typeof SIM.hooks.pickIntentFile === "function") {
+          return SIM.hooks.pickIntentFile(r);
+        }
+        return Promise.resolve({
+          ok: true,
+          targetAppId: "org.openpen.sim.files",
+          uri: "storage://Documents/sample-novel.txt",
+          uriScope: "storage",
+          fileName: "sample-novel.txt",
+          mimeType: "text/plain",
+        });
+      }
+      var canHandleSelf = Boolean(r.includeSelf || r.targetAppId === SIM.appId);
+      if (!canHandleSelf) {
+        emitSimEvent("toast", "Web 模拟器暂未安装目标应用 (" + (r.targetAppId || action) + ")");
+        return Promise.resolve({ ok: false, code: "NO_HANDLER", message: "No target handler in Web Simulator" });
+      }
+      var payload = {
+        requestId: "sim-intent-" + Date.now(),
+        callerAppId: SIM.appId,
+        targetAppId: SIM.appId,
+        targetPage: r.page || "index",
+        action: action,
+        uri: outUri,
+        uriScope: uriScope,
+        fileName: outUri.split("/").pop() || "",
+        mimeType: r.mimeType || "text/plain",
+        title: r.title || outUri.split("/").pop() || "Intent",
+        extras: r.extras || {},
+        expectResult: Boolean(r.expectResult),
+        writableGrant: Boolean(r.grantWrite),
+        timestampMs: Date.now(),
+      };
+      if (r.expectResult) {
+        return new Promise(function (resolve) {
+          SIM.pendingIntentResultResolve = resolve;
+          g.__OF_SIM_INJECT_INTENT__(payload);
+        });
+      }
+      g.__OF_SIM_INJECT_INTENT__(payload);
+      return Promise.resolve({ ok: true, targetAppId: SIM.appId, uri: outUri, uriScope: uriScope });
+    },
+    consumeLaunchIntent: function () {
+      var p = SIM.pendingIntent;
+      SIM.pendingIntent = null;
+      return p;
+    },
+    getLaunchIntent: function () {
+      return SIM.pendingIntent || SIM.lastIntent || null;
+    },
+    onIntent: function (fn) {
+      if (typeof fn !== "function") return 0;
+      var tok = Math.floor(Math.random() * 1e9);
+      SIM.intentListeners.push({ tok: tok, fn: fn });
+      if (SIM.pendingIntent) {
+        var p = SIM.pendingIntent;
+        SIM.pendingIntent = null;
+        try { fn(p); } catch (e) { pushError("onIntent", e && e.stack ? e.stack : String(e)); }
+      }
+      return tok;
+    },
+    offIntent: function (tokOrFn) {
+      SIM.intentListeners = SIM.intentListeners.filter(function (e) {
+        return e.tok !== tokOrFn && e.fn !== tokOrFn;
+      });
+    },
+    finishIntentResult: function (res) {
+      if (typeof SIM.pendingIntentResultResolve === "function") {
+        var rfn = SIM.pendingIntentResultResolve;
+        SIM.pendingIntentResultResolve = null;
+        rfn(res || { ok: false, canceled: true, code: "CANCELED" });
+        return true;
+      }
+      emitSimEvent("toast", "finishIntent: " + JSON.stringify(res || {}));
+      return true;
+    },
+    persistUriPermission: function (uri) {
+      var ge = resolveGrantEntry(uri);
+      if (typeof uri === "string" && (uri.indexOf("storage://") === 0 || uri.indexOf("shared://") === 0)) return true;
+      if (!ge || !ge.allowPersist) return false;
+      ge.persisted = true;
+      return true;
+    },
+    releaseUriPermission: function (uri) {
+      var s = String(uri || "");
+      if (s.indexOf("grant://") !== 0) return false;
+      var tok = s.slice(8).split("/")[0];
+      var existed = Boolean(SIM.uriGrants[tok]);
+      delete SIM.uriGrants[tok];
+      return existed;
+    },
+    getUriGrantInfo: function (uri) {
+      var s = String(uri || "");
+      if (s.indexOf("storage://") === 0 || s.indexOf("shared://") === 0) {
+        return { valid: true, scope: "storage", writable: true, persisted: true, allowPersist: true };
+      }
+      var ge = resolveGrantEntry(s);
+      if (!ge) return { valid: false };
+      return {
+        valid: true,
+        scope: ge.allowPersist ? "grant" : "transient",
+        fileName: ge.fileName,
+        ownerAppId: ge.ownerAppId,
+        writable: ge.writable,
+        persisted: ge.persisted,
+        allowPersist: ge.allowPersist,
+      };
+    },
+    getIntentDefaults: function () { return Object.assign({}, SIM.intentDefaults); },
+    clearIntentDefaults: function () { SIM.intentDefaults = Object.create(null); return true; },
+    isIntentChooserActive: function () { return false; },
+    cancelIntentChooser: function () { return false; },
   };
 
   function updateImplicitMediaSession(playing, paused, titleHint, posMs, durMs, rate) {
@@ -1569,6 +1789,11 @@
     sound_player: soundPlayerMod,
     audioPlayer: soundPlayerMod,
     mediaPlayer: soundPlayerMod,
+    dlink: {
+      startIntent: function (req) { return openfalconMod.startIntent(req); },
+      open: function (req) { return openfalconMod.startIntent(req); },
+      queryHandlers: function (req) { return openfalconMod.queryIntentHandlers(req); },
+    },
     global: {
       startTextEdit: function (opts, cb) {
         openfalconMod.openIme(opts).then(function (res) {
@@ -1928,6 +2153,39 @@
     SIM.pageVm = vm;
     setTimeout(inspectDomInternal, 60);
   }
+
+  g.__OF_SIM_INJECT_INTENT__ = function (payload) {
+    var p = Object.assign({
+      requestId: "sim-ext-" + Date.now(),
+      callerAppId: "org.openpen.sim.files",
+      targetAppId: SIM.appId,
+      targetPage: "index",
+      action: "view",
+      uri: "storage://Documents/sample-novel.txt",
+      uriScope: "storage",
+      fileName: "sample-novel.txt",
+      mimeType: "text/plain",
+      title: "sample-novel.txt",
+      extras: {},
+      expectResult: false,
+      writableGrant: false,
+      timestampMs: Date.now(),
+    }, payload || {});
+    SIM.lastIntent = p;
+    if (SIM.intentListeners.length > 0) {
+      SIM.pendingIntent = null;
+      SIM.intentListeners.slice().forEach(function (entry) {
+        try { entry.fn(p); } catch (e) { pushError("onIntent", e && e.stack ? e.stack : String(e)); }
+      });
+    } else {
+      SIM.pendingIntent = p;
+    }
+    emitSimEvent("toast", "注入 Intent: " + p.action + " · " + p.uri);
+  };
+
+  g.__OF_SIM_WRITE_PUBLIC_FILE__ = function (storageUri, uint8Arr) {
+    fsMod.writeFileSync(storageUri, uint8Arr);
+  };
 
   g.__OF_SIM_TRIGGER_SCAN__ = function (text) {
     var ev = { text: String(text || ""), source: "simulator" };

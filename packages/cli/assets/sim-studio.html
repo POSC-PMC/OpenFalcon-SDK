@@ -156,6 +156,8 @@
       <input id="inp-scan" type="text" placeholder="模拟笔尖扫描词句..." value="dictionary" style="width:150px;" />
       <button id="btn-scan">触发扫描</button>
     </div>
+    <button id="btn-sim-intent" type="button" title="模拟文件管理器以 storage://Documents/ 打开文件">模拟打开文档(Intent)</button>
+    <input id="inp-intent-file" type="file" style="display:none;" />
     <span id="pill-wake" class="pill">常亮: 关</span>
     <span id="pill-ov" class="pill on">越界: 0</span>
     <span id="pill-sse" class="pill on">热重载已连接</span>
@@ -344,6 +346,32 @@
             };
           });
         },
+        pickIntentFile: function () {
+          return new Promise(function (resolve) {
+            var inp = document.getElementById("inp-intent-file");
+            if (!inp) {
+              resolve({ ok: true, targetAppId: "org.openpen.sim.files", uri: "storage://Documents/sample-novel.txt", uriScope: "storage", fileName: "sample-novel.txt", mimeType: "text/plain" });
+              return;
+            }
+            inp.value = "";
+            inp.onchange = function () {
+              var f = inp.files && inp.files[0];
+              inp.onchange = null;
+              if (!f) {
+                resolve({ ok: false, canceled: true, code: "CANCELED" });
+                return;
+              }
+              var reader = new FileReader();
+              reader.onload = function () {
+                var uri = "storage://Documents/" + f.name;
+                window.__OF_SIM_WRITE_PUBLIC_FILE__(uri, new Uint8Array(reader.result));
+                resolve({ ok: true, targetAppId: "org.openpen.sim.files", uri: uri, uriScope: "storage", fileName: f.name, mimeType: f.type || "application/octet-stream" });
+              };
+              reader.readAsArrayBuffer(f);
+            };
+            inp.click();
+          });
+        },
       };
 
       selPreset.onchange = function () {
@@ -372,6 +400,16 @@
       document.getElementById("btn-reload").onclick = function () { location.reload(); };
       document.getElementById("btn-scan").onclick = function () {
         window.__OF_SIM_TRIGGER_SCAN__(document.getElementById("inp-scan").value);
+      };
+      document.getElementById("btn-sim-intent").onclick = function () {
+        window.__OF_SIM_INJECT_INTENT__({
+          action: "view",
+          uri: "storage://Documents/sample-novel.txt",
+          uriScope: "storage",
+          fileName: "sample-novel.txt",
+          title: "三体节选 (MTP 公共存储)",
+          mimeType: "text/plain",
+        });
       };
       ["prev", "toggle", "next", "stop"].forEach(function (act) {
         var btn = document.getElementById("mc-" + act);

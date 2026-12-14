@@ -5,7 +5,7 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 
 # OpenFalcon MiniApp 开发 Skill (`openfalcon-app`)
 
-使用本 Skill 基于官方 `@openfalcon/sdk`、`@openfalcon/ui` 与 `@openfalcon/vite-plugin`（OpenFalcon Runtime `v0.3.0 / API Level 2`）从零开发、调试或迁移词典笔应用。无需 Linux 宿主机或交叉编译链，可在 Windows / macOS / Linux 直接完成构建与 Web 条形屏模拟器预览。
+使用本 Skill 基于官方 `@openfalcon/sdk`、`@openfalcon/ui` 与 `@openfalcon/vite-plugin`（OpenFalcon Runtime `v0.4.0 / API Level 3`）从零开发、调试或迁移词典笔应用。无需 Linux 宿主机或交叉编译链，可在 Windows / macOS / Linux 直接完成构建与 Web 条形屏模拟器预览。
 
 ## 标准开发闭环
 
@@ -29,10 +29,12 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 4. **生命周期与 128MB Lite 设备兼容**：
    - 拉起输入法会触发 `onHide`——`onHide` 只做 `definePageState(...).save(...)` 快照，绝不销毁活跃请求或清理编辑状态；
    - 定时器、SSE、广播、扫描监听必须在 `beforeDestroy` 中清理，`fetch`/`fetchSSE` 配合 `AbortController` 并在回调校验页面未销毁；
-   - **禁止使用宿主绝对路径**，统一使用 `app://`（只读）、`data://`（持久化）、`tmp://`（临时）、`shared://`。
+   - **禁止使用宿主绝对路径**，统一使用 `app://`（只读）、`data://`（持久化）、`tmp://`（临时）、`shared://`（应用交换区）、`storage://`（MTP 用户公共盘 `Documents`/`Books` 等）与跨应用 `grant://` 能力句柄。
 5. **真机验收标准**：打包后必须跑通 `falcon verify`，在 Web 模拟器同时通过 `P5 (960×266)` 与 `R3 (640×172)` 零越界检查，并在有设备时做「两次进入/退出」确认零 JS 错误与零内存/监听泄漏。
 
-## 常用 API 速查（SDK `v0.3.0`）
+## 常用 API 速查（SDK `v0.4.0`）
+
+- **跨应用 Intent 与文件授权**：`openWith`、`pickFile`、`shareContent`、`startIntent`、`startIntentForResult`、`queryIntentHandlers`、`canOpenWith`、`onIntent`、`finishIntent`、`persistUriPermission`、`releaseUriPermission`、`getUriGrantInfo`（配合 `manifest.json` `openfalcon.intents` 与 `storage://` 大文件分片 `readRangeSync` + `sha256` 头部指纹）。
 
 - **流式网络与下载**：`fetchSSE`、`httpStream`、`downloadToFile`、`request`、`fetchJson`，以及全局 Web API（流式 `fetch` + `body.getReader()`、`AbortController`、`TextDecoder({ stream: true })`、`URL`、`Headers`、`structuredClone`、`crypto`、`navigator.clipboard`、`performance.now`）。
 - **本地存储、数据库与压缩**：`fs`（`readBytesSync`、`writeBytesSync`、`readRangeSync`、`writeRangeSync`、`copyFileSync`、`renameSync`、`getStorageSpace`、`joinPath`）、`kv`（`kvKeys`、`kvHas`、`kvClear`、`createPreferences`、`definePageState`）、`openDatabase`（SQLite3 事务 + `SAVEPOINT` 回滚）、`zip`（`packDir`、`listZip`、`extractZip`）。

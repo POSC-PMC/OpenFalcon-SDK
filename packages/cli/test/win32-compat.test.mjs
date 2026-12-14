@@ -147,4 +147,73 @@ export default { name: "VideoTest" };
   assert.equal(typeof sdkMod.pauseAudio, "function");
   assert.equal(typeof sdkMod.updateMediaSession, "function");
   assert.equal(typeof sdkMod.onMediaAction, "function");
+  assert.equal(typeof sdkMod.openWith, "function");
+  assert.equal(typeof sdkMod.pickFile, "function");
+  assert.equal(typeof sdkMod.startIntent, "function");
+  assert.equal(typeof sdkMod.startIntentForResult, "function");
+  assert.equal(typeof sdkMod.onIntent, "function");
+  assert.equal(typeof sdkMod.finishIntent, "function");
+  assert.equal(typeof sdkMod.persistUriPermission, "function");
+});
+
+test("verifyAmr validates openfalcon.intents rules in manifest.json", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "of-intent-amr-"));
+  const badAmr = path.join(tmpDir, "bad.amr");
+  const goodAmr = path.join(tmpDir, "good.amr");
+  try {
+    const commonFiles = {
+      "app.js": "console.log('ok');",
+      "of_app/app.js": "console.log('ok');",
+    };
+    fs.writeFileSync(path.join(tmpDir, "app.js"), commonFiles["app.js"]);
+    fs.writeFileSync(path.join(tmpDir, "app.js.bin"), Buffer.from([0x01, 0x00]));
+    fs.writeFileSync(path.join(tmpDir, "index.js.bin"), Buffer.from([0x01, 0x00]));
+    fs.mkdirSync(path.join(tmpDir, "of_app"));
+    fs.writeFileSync(path.join(tmpDir, "of_app/app.js"), commonFiles["of_app/app.js"]);
+
+    fs.writeFileSync(
+      path.join(tmpDir, "manifest.json"),
+      JSON.stringify({
+        appid: "org.openpen.reader.test",
+        appName: "Reader Test",
+        version: "1.0.0",
+        openfalcon: {
+          minApiLevel: 3,
+          openSource: true,
+          intents: [{ actions: [], extensions: ".txt" }],
+        },
+      })
+    );
+    packDirectoryToAmr(tmpDir, badAmr);
+    const badRes = verifyAmrImpl(badAmr);
+    assert.equal(badRes.ok, false);
+    assert.ok(badRes.errors.some((e) => e.includes("openfalcon.intents[0]")));
+
+    fs.writeFileSync(
+      path.join(tmpDir, "manifest.json"),
+      JSON.stringify({
+        appid: "org.openpen.reader.test",
+        appName: "Reader Test",
+        version: "1.0.0",
+        openfalcon: {
+          minApiLevel: 3,
+          openSource: true,
+          intents: [
+            {
+              actions: ["view"],
+              extensions: [".txt", ".md"],
+              mimeTypes: ["text/*"],
+              page: "index",
+              label: "小说阅读器",
+            },
+          ],
+        },
+      })
+    );
+    packDirectoryToAmr(tmpDir, goodAmr);
+    const goodRes = verifyAmrImpl(goodAmr);
+    assert.equal(goodRes.ok, true, goodRes.errors.join("; "));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

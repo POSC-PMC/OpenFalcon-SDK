@@ -218,6 +218,37 @@ export function verifyAmr(amrPath: string): VerifyAmrResult {
             errors.push(`Missing OpenFalcon entry '${entryPath}' (or '${entryPath}.bin')`);
           }
         }
+        if (ofCfg.intents !== undefined) {
+          if (!Array.isArray(ofCfg.intents)) {
+            errors.push("manifest.json openfalcon.intents must be an array");
+          } else {
+            ofCfg.intents.forEach((rule: any, idx: number) => {
+              if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
+                errors.push(`manifest.json openfalcon.intents[${idx}] must be an object`);
+                return;
+              }
+              const hasActions = Array.isArray(rule.actions) && rule.actions.length > 0 &&
+                rule.actions.every((a: unknown) => typeof a === "string" && a.trim().length > 0);
+              const hasSingleAction = typeof rule.action === "string" && rule.action.trim().length > 0;
+              if (!hasActions && !hasSingleAction) {
+                errors.push(`manifest.json openfalcon.intents[${idx}] missing non-empty 'actions' string array`);
+              }
+              for (const arrField of ["extensions", "mimeTypes", "schemes"]) {
+                if (rule[arrField] !== undefined &&
+                    (!Array.isArray(rule[arrField]) ||
+                     !rule[arrField].every((x: unknown) => typeof x === "string" && x.length > 0))) {
+                  errors.push(`manifest.json openfalcon.intents[${idx}].${arrField} must be a non-empty string array`);
+                }
+              }
+              if (rule.page !== undefined && (typeof rule.page !== "string" || !rule.page.trim())) {
+                errors.push(`manifest.json openfalcon.intents[${idx}].page must be a non-empty string`);
+              }
+              if (rule.priority !== undefined && typeof rule.priority !== "number") {
+                errors.push(`manifest.json openfalcon.intents[${idx}].priority must be a number`);
+              }
+            });
+          }
+        }
       }
     } catch (err) {
       errors.push(

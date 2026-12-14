@@ -23,6 +23,8 @@ export type KnownCapability =
   | "dev.inspector"
   | "broadcast"
   | "ime.prompt"
+  | "intent"
+  | "storage.public"
   | "kv"
   | "canvas.2d"
   | "canvas.framebuffer"
@@ -45,6 +47,8 @@ export type VirtualUri =
   | `data://${string}`
   | `tmp://${string}`
   | `shared://${string}`
+  | `storage://${string}`
+  | `grant://${string}`
   | `file://${string}`;
 
 export interface RuntimeInfo {
@@ -89,6 +93,20 @@ export interface SysUiPagesConfig {
   settings?: string;
 }
 
+export type IntentAction = "view" | "edit" | "pick" | "share" | (string & {});
+
+export type UriScope = "storage" | "grant" | "transient" | "external" | "none";
+
+export interface ManifestIntentFilter {
+  actions: IntentAction[];
+  mimeTypes?: string[];
+  extensions?: string[];
+  schemes?: string[];
+  page?: string;
+  label?: string;
+  priority?: number;
+}
+
 export interface OpenFalconManifestConfig {
   runtime?: "quickjs" | "flutter-v1";
   entry?: string;
@@ -101,6 +119,7 @@ export interface OpenFalconManifestConfig {
   permissions?: ShellPermission[];
   requires?: DeviceCapability[];
   optionalCapabilities?: DeviceCapability[];
+  intents?: ManifestIntentFilter[];
   /**
    * Whether to keep readable JS source (`of_app/*.js`) in the `.amr` package (`true`)
    * or precompile to debug-stripped QuickJS BC_VERSION=5 bytecode (`of_app/*.js.bin`)
@@ -808,6 +827,121 @@ export interface SystemSnapshot {
   guardrailWarnCount?: number;
   unreadNotifications: number;
   mediaSession: MediaSessionState;
+}
+
+export interface IntentHandlerInfo {
+  appid: string;
+  appName: string;
+  icon: string;
+  page: string;
+  label: string;
+  priority: number;
+  isDefault: boolean;
+}
+
+export interface IntentRequest {
+  action?: IntentAction;
+  uri?: VirtualUri | string;
+  mimeType?: string;
+  extension?: string;
+  extensions?: string[];
+  title?: string;
+  targetAppId?: string;
+  page?: string;
+  extras?: Record<string, unknown>;
+  grantWrite?: boolean;
+  allowPersist?: boolean;
+  preferChooser?: boolean;
+  includeSelf?: boolean;
+  expectResult?: boolean;
+  silent?: boolean;
+}
+
+export interface IntentPayload {
+  requestId: string;
+  callerAppId: string;
+  targetAppId: string;
+  targetPage: string;
+  action: IntentAction;
+  uri: VirtualUri | string;
+  uriScope: UriScope;
+  fileName: string;
+  mimeType: string;
+  title: string;
+  extras: Record<string, any>;
+  expectResult: boolean;
+  writableGrant: boolean;
+  timestampMs: number;
+}
+
+export interface IntentLaunchResult<T = Record<string, any>> {
+  ok: boolean;
+  canceled?: boolean;
+  code?:
+    | "NO_HANDLER"
+    | "CANCELED"
+    | "BACKGROUND_DENIED"
+    | "RATE_LIMITED"
+    | "URI_DENIED"
+    | "LAUNCH_FAILED"
+    | "INVALID_ARGUMENT"
+    | "UNSUPPORTED"
+    | string;
+  message?: string;
+  targetAppId?: string;
+  uri?: VirtualUri | string;
+  uriScope?: UriScope;
+  fileName?: string;
+  mimeType?: string;
+  data?: T;
+}
+
+export type IntentForResultResponse<T = Record<string, any>> = IntentLaunchResult<T>;
+
+export interface OpenWithOptions {
+  action?: "view" | "edit" | "share" | IntentAction;
+  mimeType?: string;
+  title?: string;
+  targetAppId?: string;
+  page?: string;
+  extras?: Record<string, unknown>;
+  grantWrite?: boolean;
+  allowPersist?: boolean;
+  preferChooser?: boolean;
+  includeSelf?: boolean;
+  silent?: boolean;
+}
+
+export interface PickFileOptions {
+  mimeType?: string;
+  extension?: string;
+  extensions?: string[];
+  title?: string;
+  targetAppId?: string;
+  preferChooser?: boolean;
+  includeSelf?: boolean;
+  extras?: Record<string, unknown>;
+}
+
+export interface ShareContentOptions {
+  mimeType?: string;
+  title?: string;
+  text?: string;
+  uri?: VirtualUri | string;
+  targetAppId?: string;
+  preferChooser?: boolean;
+  includeSelf?: boolean;
+  extras?: Record<string, unknown>;
+}
+
+export interface UriGrantInfo {
+  valid: boolean;
+  scope?: UriScope;
+  fileName?: string;
+  ownerAppId?: string;
+  writable?: boolean;
+  persisted?: boolean;
+  allowPersist?: boolean;
 }
 
 export interface OpenFalconGlobalRuntime {
