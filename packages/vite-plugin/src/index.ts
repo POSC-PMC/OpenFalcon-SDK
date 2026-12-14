@@ -233,7 +233,10 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
         seenSourceChunks.push(code);
       }
       if (!cleanId.endsWith(".vue")) return null;
-      const { code: compiledCode, warnings } = compileOpenFalconSfc(code, path.relative(rootDir, cleanId));
+      const { code: compiledCode, warnings } = compileOpenFalconSfc(
+        code,
+        path.relative(rootDir, cleanId).replace(/\\/g, "/")
+      );
       seenSourceChunks.push(compiledCode);
       for (const w of warnings) {
         this.warn(w);

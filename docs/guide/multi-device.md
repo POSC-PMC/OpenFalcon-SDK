@@ -1,0 +1,42 @@
+# 多机型适配 (R3 / X3S / P5 / X7P)
+
+遵循一条核心准则：**所有布局、坐标、内存策略和外设差异必须通过 `getRuntimeInfo()` 与 `hasCapability()` 收口**，禁止在业务页面里写 `if (model === "R3")` 等型号硬编码分支。
+
+## 硬件画像矩阵
+
+| 设备Preset | 分辨率 | 等级 (`tier`) | 后端 / 架构 | 左手 180° 翻转 | 后台常驻数 | `1spx` 对应像素 |
+|---|---|---|---|---|---|---|
+| **Youdao R3** (`r3`) | `640 × 172` | `lite` (128MB) | `armv7l uClibc` / KMS | 否 | `0`（单任务快照） | `0.717 px` |
+| **Youdao X3S** (`x3s`) | `800 × 254` | `pro` (1GB) | `aarch64 glibc 2.29` / Wayland | 是 | `2` | `1.058 px` |
+| **Youdao P5** (`p5`) | `960 × 266` | `pro` (1GB) | `aarch64 glibc 2.29` / Wayland GLES2 | 是 | `3 ~ 4` | `1.108 px` |
+| **Youdao X6 Pro** (`x6pro`) | `960 × 266` | `pro` | CV1826(`arm32`) / RK3562(`arm64`) | 是 | `4` | `1.108 px` |
+| **Youdao X7 Pro** (`x7pro`) | `936 × 280` | `pro` | `aarch64` / Wayland | 是 | `12` | `1.167 px` |
+
+> [!WARNING]
+> **R3 极窄屏警戒线**：`R3` 在 `240spx` 标尺下的物理高只有 `172px`，而总可用宽度高达 `893spx`。
+> 1. **任何弹窗/模态层高度切勿超过 `210spx`**（`@openfalcon/ui` 的 `MdDialog` 已内置 `maxHeight: "210spx"`）。
+> 2. **左侧 `MdNavRail` 最多放 3 个导航项**；4 个以上导航图标在 `240spx` 总高度下会出现垂直挤压。
+> 3. **列表与长文章**：避免一次性挂载成百上千个响应式 Vue DOM 节点；长列表应分段加载并在 `beforeDestroy` 清理定时器、广播与大缓存。
+
+## 按能力开关而非按型号判断
+
+```ts
+import { getRuntimeInfo, hasCapability, isLiteTier } from "@openfalcon/sdk";
+
+const rt = getRuntimeInfo();
+
+// 1. 根据内存等级控制缓存容量
+const maxHistoryItems = isLiteTier() ? 20 : 200;
+
+// 2. 运行时动态探测新能力（兼容旧版 runtime，防止白屏）
+const canStreamSse = hasCapability("http.stream");
+const canKeepScreenOn = hasCapability("wakelock");
+const canLeftHandFlip = hasCapability("hand.left");
+```
+
+## 常用能力标签 (`DeviceCapability`)
+
+- 核心底座：`openfalcon`、`spx`、`virtual_fs`、`fs`、`kv`、`sqlite`、`zip`、`zip.pack`
+- 网络与加密：`http`、`http.stream`、`http.download`、`crypto`、`crypto.sha256`、`crypto.hmac`
+- 交互与系统：`ime.prompt`、`clipboard`、`wakelock`、`broadcast`、`dev.inspector`、`hand.left`、`grip.flip180`、`ai.aid`
+- 扩展运行时：`background.multiTask`、`gpu.gles2`、`runtime.flutter.v1`

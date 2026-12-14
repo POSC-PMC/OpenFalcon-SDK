@@ -9,7 +9,7 @@
   "bin": {
     "falcon": "./bin/falcon.js"
   },
-  "files": ["bin", "dist"],
+  "files": ["bin", "dist", "assets"],
   "dependencies": {
     "@openfalcon/types": "workspace:*",
     "@openfalcon/vite-plugin": "workspace:*",

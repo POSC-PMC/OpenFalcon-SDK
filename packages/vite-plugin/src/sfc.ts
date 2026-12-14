@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import * as ts from "typescript";
 
 const requireCjs = createRequire(import.meta.url);
-const vueCompiler = requireCjs("vue-template-compiler") as {
+const vueCompiler = requireCjs("vue-template-compiler/build") as {
   parseComponent(source: string, opts?: any): {
     template?: { content: string } | null;
     script?: { content: string; lang?: string } | null;

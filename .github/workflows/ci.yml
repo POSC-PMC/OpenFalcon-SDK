@@ -1,0 +1,93 @@
+name: Cross-Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sdk-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & typecheck SDK
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm build:template
+
+      - name: Run unit tests (Win32 path & AMR verifier)
+        run: pnpm test
+
+      - name: Doctor & verify starter .amr
+        run: |
+          node packages/cli/bin/falcon.js doctor
+          node packages/cli/bin/falcon.js verify templates/starter-strip-app/dist/org.openpen.starter.amr
+
+      - name: Test falcon create + build + verify in spaced path
+        shell: bash
+        run: |
+          SPACE_DIR="templates/tmp-spaced app dir"
+          trap 'rm -rf "$SPACE_DIR"' EXIT
+          rm -rf "$SPACE_DIR"
+          node packages/cli/bin/falcon.js create "$SPACE_DIR" --name "Space Test" --appid org.openpen.spacetest --open-source
+          if [ ! -d node_modules ]; then exit 1; fi
+          # Link local workspace packages cleanly for offline CI smoke build
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const root = process.cwd();
+            const target = path.join(root, '$SPACE_DIR');
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+            fs.symlinkSync(path.join(root, 'templates/starter-strip-app/node_modules'), path.join(target, 'node_modules'), linkType);
+          "
+          node packages/cli/bin/falcon.js build --cwd "$SPACE_DIR" --closed-source
+          node packages/cli/bin/falcon.js verify --cwd "$SPACE_DIR"
+
+      - name: Smoke test Browser Web Simulator (falcon dev --web)
+        shell: bash
+        run: |
+          node packages/cli/bin/falcon.js dev --web --cwd templates/starter-strip-app --port 5188 --no-open > sim.log 2>&1 &
+          SIM_PID=$!
+          trap "kill $SIM_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if node -e "fetch('http://127.0.0.1:5188/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              break
+            fi
+            sleep 0.5
+          done
+          node -e "
+            (async () => {
+              const html = await (await fetch('http://127.0.0.1:5188/')).text();
+              if (!html.includes('OpenFalcon Web 模拟器')) throw new Error('Missing simulator title');
+              const vueJs = await (await fetch('http://127.0.0.1:5188/__of_sim__/vue.js')).text();
+              if (!vueJs.includes('window.Vue')) throw new Error('Missing Vue shim');
+              const appJs = await (await fetch('http://127.0.0.1:5188/__of_app__/of_app/app.js')).text();
+              if (!appJs.includes('StarterM3Page')) throw new Error('Missing compiled starter app');
+            })().catch(e => { console.error(e); process.exit(1); });
+          "
+
+      - name: Upload built .amr artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: starter-strip-app-${{ runner.os }}
+          path: templates/starter-strip-app/dist/org.openpen.starter.amr

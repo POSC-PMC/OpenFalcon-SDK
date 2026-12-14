@@ -9,3 +9,6 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 flutter/templates/**/pubspec.lock
+docs/.vitepress/cache/
+docs/public/llms.txt
+docs/public/llms-full.txt

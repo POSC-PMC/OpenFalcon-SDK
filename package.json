@@ -12,12 +12,18 @@
     "build": "pnpm --filter './packages/*' -r build",
     "typecheck": "pnpm -r typecheck",
     "build:template": "pnpm --filter starter-strip-app build",
-    "clean": "pnpm -r exec rm -rf dist"
+    "test": "node --test packages/cli/test/*.test.mjs",
+    "docs:gen-llms": "node scripts/gen-llms-txt.mjs",
+    "docs:dev": "node scripts/gen-llms-txt.mjs && vitepress dev docs",
+    "docs:build": "node scripts/gen-llms-txt.mjs && vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "clean": "pnpm -r exec node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
+    "vitepress": "^1.6.4",
     "vue-template-compiler": "^2.7.16"
   }
 }

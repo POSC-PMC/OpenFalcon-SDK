@@ -1,0 +1,42 @@
+---
+name: openfalcon-app
+description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom launchers, and SysUIs using @openfalcon/sdk, @openfalcon/ui, VitePress Strip-CSS rules (240spx), Browser Web Strip Simulator (`falcon dev --web`), and ADB deployment (`falcon run`). Use when creating, debugging, or adapting OpenFalcon applications across R3, X3S, P5, X6 Pro, and X7 Pro.
+---
+
+# OpenFalcon MiniApp 开发 Skill (`openfalcon-app`)
+
+使用本 Skill 基于官方 `@openfalcon/sdk`、`@openfalcon/ui` 与 `@openfalcon/vite-plugin`（OpenFalcon Runtime `v0.3.0 / API Level 2`）从零开发、调试或迁移词典笔应用。无需 Linux 宿主机或交叉编译链，可在 Windows / macOS / Linux 直接完成构建与 Web 条形屏模拟器预览。
+
+## 标准开发闭环
+
+1. **初始化工程**：`npx falcon create <dir> [--template app|launcher|sysui] [--open-source | --closed-source]`
+2. **编写页面与 UI**：使用 Vue 2 SFC（`<template>` + `<script lang="ts">` + `<style>`）配合 `@openfalcon/ui` Pure-Black Material 3 组件。
+3. **浏览器热重载预览**：`npx falcon dev --web --profile p5`（在浏览器条形屏模拟器中验证 `p5`/`r3` 切换、180° 握笔翻转、`越界: 0`、虚拟 `openIme` 与「模拟 128MB 驱逐」）。
+4. **打包与离线校验**：`npx falcon build && npx falcon verify`（校验双入口字节码 `BC_VERSION=5`/`BC_VERSION=1`、无反斜杠 ZIP 路径与 ELF 架构）。
+5. **真机一键联调（可选）**：`npx falcon doctor` 确认设备后执行 `npx falcon run` 或 `npx falcon dev --adb`，并用 `npx falcon logs --tail 50` 查验零异常。
+
+## 不可跳过的工程边界
+
+1. **必须用 `240spx` 等高适配**：词典笔屏幕矮而宽（`640×172` 到 `936×280`）。所有字体、行高、组件尺寸用 `spx`；禁止把设备整屏像素写死；禁止在页面里写 `if (model === "R3")` 分支，改用 `getRuntimeInfo()` 与 `hasCapability()`。
+2. **三大内置标签铁律**：
+   - 所有文本必须包裹在 `<text>` 内，不可直接写在 `<div>` 里；
+   - `<scroller>` 必须显式指定 `scrollDirection="horizontal" | "vertical"` 且有主轴长度/flex 约束；
+   - `<image>` 必须同时显式指定 `width` 与 `height`（图标优先用 `<MdIcon name="..." />` 自动打包）。
+3. **严格遵守 Strip-CSS 白名单**：
+   - 容器默认 `display: flex; flex-direction: column`；
+   - **禁止**：`display: grid`、`position: fixed|sticky`、`box-shadow`、`backdrop-filter`、`filter`、`--css-var`、`calc()`、`float`、`@media`、复合选择器（`.a > .b` / `:hover`）；一律使用单类名 `.card` 或动态 `:style`；
+   - `MdNavRail` 最多 3 个导航项；任何弹窗模态层高度必须 `<= 210spx`（优先直接用 `MdDialog`）。
+4. **生命周期与 128MB Lite 设备兼容**：
+   - 拉起输入法会触发 `onHide`——`onHide` 只做 `definePageState(...).save(...)` 快照，绝不销毁活跃请求或清理编辑状态；
+   - 定时器、SSE、广播、扫描监听必须在 `beforeDestroy` 中清理，`fetch`/`fetchSSE` 配合 `AbortController` 并在回调校验页面未销毁；
+   - **禁止使用宿主绝对路径**，统一使用 `app://`（只读）、`data://`（持久化）、`tmp://`（临时）、`shared://`。
+5. **真机验收标准**：打包后必须跑通 `falcon verify`，在 Web 模拟器同时通过 `P5 (960×266)` 与 `R3 (640×172)` 零越界检查，并在有设备时做「两次进入/退出」确认零 JS 错误与零内存/监听泄漏。
+
+## 常用 API 速查（SDK `v0.3.0`）
+
+- **流式网络与下载**：`fetchSSE`、`httpStream`、`downloadToFile`、`request`、`fetchJson`，以及全局 Web API（流式 `fetch` + `body.getReader()`、`AbortController`、`TextDecoder({ stream: true })`、`URL`、`Headers`、`structuredClone`、`crypto`、`navigator.clipboard`、`performance.now`）。
+- **本地存储、数据库与压缩**：`fs`（`readBytesSync`、`writeBytesSync`、`readRangeSync`、`writeRangeSync`、`copyFileSync`、`renameSync`、`getStorageSpace`、`joinPath`）、`kv`（`kvKeys`、`kvHas`、`kvClear`、`createPreferences`、`definePageState`）、`openDatabase`（SQLite3 事务 + `SAVEPOINT` 回滚）、`zip`（`packDir`、`listZip`、`extractZip`）。
+- **系统交互与开发自检**：`openIme`（Promise）、`setKeepScreenOn`/`isKeepScreenOn`、`getMemoryInfo`、`sha256`/`hmacSha256`/`md5`/`randomUUID`、`clipboard`、`createEventBus`、`emitBroadcast`/`onBroadcast`、`inspectAppDom`、`captureViewport`、`getAppLogs`/`getAppErrors`、`validateStripCss`、`installAmr`。
+- **Strip UI (`@openfalcon/ui`)**：`MdScaffold`、`MdNavRail`、`MdTopAppBar`、`MdScroller`、`MdCard`、`MdButton`、`MdIconButton`、`MdChip`、`MdSwitch`、`MdListItem`、`MdLinearProgress`、`MdDivider`、`MdIcon`、`MdTextField`、`MdPromptBar`、`MdCodeView`、`MdDialog`、`MdBadge`、`MdEmptyState`。
+
+详细 API 示例与排障手册见 `docs/`（以及文档站构建产物 `/llms-full.txt`）。

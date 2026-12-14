@@ -2,104 +2,24 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  compileQuickJsBc5Module,
   packDirectoryToAmr,
   parseEnvOpenSource,
   persistOpenSourceToManifest,
   promptOpenSourcePreference,
 } from "@openfalcon/vite-plugin";
 import { build as viteBuild } from "vite";
+import { deployAndRunAmr, probeOpenFalconDevice, readDeviceLogs, resolveAdbBinary } from "./adb.js";
+import { DEVICE_PRESETS, type SimulatorDevicePreset } from "./presets.js";
+import { verifyAmr } from "./verify-amr.js";
+import { startWebSimulator } from "./web-sim.js";
 
-export interface SimulatorDevicePreset {
-  id: string;
-  boardId: string;
-  platformId: string;
-  shortModel: string;
-  deviceModel: string;
-  width: number;
-  height: number;
-  tier: "lite" | "pro";
-  supportsLeftHandMode: boolean;
-  jsHeapLimitMB: number;
-  maxIdleBackgroundApps: number;
-  imageCacheMaxMB: number;
-}
-
-export const DEVICE_PRESETS: Record<string, SimulatorDevicePreset> = {
-  r3: {
-    id: "r3",
-    boardId: "youdao-r3",
-    platformId: "y11_platform",
-    shortModel: "Youdao R3",
-    deviceModel: "Youdao Dictionary Pen R3 (128MB RV1106)",
-    width: 640,
-    height: 172,
-    tier: "lite",
-    supportsLeftHandMode: false,
-    jsHeapLimitMB: 24,
-    maxIdleBackgroundApps: 0,
-    imageCacheMaxMB: 4,
-  },
-  x3s: {
-    id: "x3s",
-    boardId: "youdao-x3s",
-    platformId: "x3s_platform",
-    shortModel: "Youdao X3S",
-    deviceModel: "Youdao Dictionary Pen X3S (RK3566)",
-    width: 800,
-    height: 254,
-    tier: "pro",
-    supportsLeftHandMode: true,
-    jsHeapLimitMB: 96,
-    maxIdleBackgroundApps: 2,
-    imageCacheMaxMB: 32,
-  },
-  x7pro: {
-    id: "x7pro",
-    boardId: "youdao-x7pro",
-    platformId: "popcorn_platform",
-    shortModel: "Youdao X7 Pro",
-    deviceModel: "Youdao Dictionary Pen X7 Pro",
-    width: 936,
-    height: 280,
-    tier: "pro",
-    supportsLeftHandMode: true,
-    jsHeapLimitMB: 96,
-    maxIdleBackgroundApps: 12,
-    imageCacheMaxMB: 40,
-  },
-  p5: {
-    id: "p5",
-    boardId: "youdao-p5",
-    platformId: "almond_platform",
-    shortModel: "Youdao P5",
-    deviceModel: "Youdao Dictionary Pen P5 (1GB RK3566)",
-    width: 960,
-    height: 280,
-    tier: "pro",
-    supportsLeftHandMode: true,
-    jsHeapLimitMB: 96,
-    maxIdleBackgroundApps: 4,
-    imageCacheMaxMB: 32,
-  },
-  x6pro: {
-    id: "x6pro",
-    boardId: "youdao-x6pro",
-    platformId: "melon_platform",
-    shortModel: "Youdao X6 Pro",
-    deviceModel: "Youdao Dictionary Pen X6 Pro (1GB RK3562)",
-    width: 960,
-    height: 266,
-    tier: "pro",
-    supportsLeftHandMode: true,
-    jsHeapLimitMB: 96,
-    maxIdleBackgroundApps: 4,
-    imageCacheMaxMB: 32,
-  },
-};
+export { DEVICE_PRESETS, type SimulatorDevicePreset };
 
 function sendControlSocket(socketPath: string, uri: string, payload: Record<string, unknown> = {}): Promise<string> {
   const body = JSON.stringify(payload);
@@ -209,9 +129,16 @@ Commands:
   profiles                            List built-in dictionary pen hardware presets
   build [--cwd <dir>] [options]       Compile .vue/TS project and package dual-entry .amr
                                         [--open-source | --closed-source]
+  verify [path.amr] [--cwd <dir>]     Offline verify .amr structure, dual bytecode, & ELF arch
   pack <dir> [out.amr]                Package an unpacked MiniApp directory into .amr
-  dev [--cwd <dir>] [--profile <id>]  Launch Host simulator with live-reload (r3 | x3s | x7pro | p5 | x6pro)
-  inspect <subcmd> [args...]          Control running simulator via Unix socket:
+  dev [--cwd <dir>] [--profile <id>]  Launch live-reload simulator (defaults to Web on Windows/macOS):
+                                        [--web | --native | --adb] [--port <port>] [--serial <id>] [--no-open]
+  run [--cwd <dir>] [--serial <id>]   Build, verify, push, and launch on ADB-connected pen
+                                        [--page <page>] [--open-source | --closed-source]
+  logs [--serial <id>] [options]      Fetch JS console & error logs from ADB-connected pen
+                                        [--tail <N>] [--on | --off | --clear]
+  doctor [--serial <id>]              Diagnose Node, WASM BC5 compiler, Resvg, ADB, and pen status
+  inspect <subcmd> [args...]          Control running Host simulator via Unix socket:
                                         ps | memoryUsage | capture [out.png] | tap <x> <y> |
                                         swipe <x1> <y1> <x2> <y2> | grip [left|right]
 `);
@@ -385,6 +312,121 @@ async function runCli() {
     return;
   }
 
+  if (cmd === "verify") {
+    const cwd = path.resolve(parseFlag(args, "--cwd") ?? process.cwd());
+    let targetAmr = args[1] && !args[1].startsWith("-") ? path.resolve(args[1]) : "";
+    if (!targetAmr) {
+      const mfPath = path.join(cwd, "manifest.json");
+      if (!fs.existsSync(mfPath)) {
+        console.error(`[falcon verify] Missing manifest.json in ${cwd}`);
+        process.exit(1);
+      }
+      const mf = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+      targetAmr = path.join(cwd, "dist", `${mf.appid}.amr`);
+    }
+    const res = verifyAmr(targetAmr);
+    console.log(
+      `[falcon verify] ${res.path}\n` +
+        `  appid=${res.appId} version=${res.version} files=${res.fileCount} size=${(res.byteSize / 1024).toFixed(1)} KB\n` +
+        `  openSource=${res.openSource ?? "unspecified"} sha256=${res.sha256}`
+    );
+    if (res.elfBinaries.length > 0) {
+      console.log(`  nativeLibs=${res.elfBinaries.map((e) => `${e.path}(${e.arch})`).join(", ")}`);
+    }
+    for (const w of res.warnings) console.warn(`  [WARN] ${w}`);
+    for (const e of res.errors) console.error(`  [FAIL] ${e}`);
+    if (!res.ok) process.exit(1);
+    console.log(`\x1b[32m[falcon verify] PASSED\x1b[0m`);
+    return;
+  }
+
+  if (cmd === "doctor") {
+    const serial = parseFlag(args, "--serial");
+    const majorNode = Number(process.versions.node.split(".")[0]);
+    console.log(`OpenFalcon SDK Doctor (${process.platform}/${process.arch})\n`);
+    console.log(`  [${majorNode >= 20 ? "OK" : "FAIL"}] Node.js: ${process.versions.node} (requires >= 20)`);
+
+    try {
+      const bc = await compileQuickJsBc5Module("doctor.js", "export default 1;", { stripDebug: true });
+      console.log(`  [${bc[0] === 0x05 ? "OK" : "FAIL"}] QuickJS BC_VERSION=5 WASM compiler (${bc.length} B)`);
+    } catch (e: any) {
+      console.log(`  [FAIL] QuickJS BC_VERSION=5 WASM compiler: ${e?.message ?? e}`);
+    }
+
+    try {
+      const cliReq = createRequire(import.meta.url);
+      const vitePluginEntry = cliReq.resolve("@openfalcon/vite-plugin");
+      const req = createRequire(vitePluginEntry);
+      const { Resvg } = req("@resvg/resvg-js") as { Resvg: new (s: string) => { render(): { asPng(): Buffer } } };
+      const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>').render().asPng();
+      console.log(`  [${png.length > 8 ? "OK" : "FAIL"}] @resvg/resvg-js SVG->PNG renderer`);
+    } catch (e: any) {
+      console.log(`  [FAIL] @resvg/resvg-js renderer: ${e?.message ?? e}`);
+    }
+
+    const hostBin = locateHostMiniAppBinary(process.cwd());
+    console.log(`  [${hostBin ? "OK" : "INFO"}] Native Host simulator: ${hostBin || "not present (will use Web Simulator --web)"}`);
+
+    const adbBin = resolveAdbBinary();
+    console.log(`  [${adbBin ? "OK" : "WARN"}] ADB CLI: ${adbBin || "not found on PATH"}`);
+    if (adbBin) {
+      const dev = probeOpenFalconDevice(serial);
+      if (!dev.connected) {
+        console.log(`  [INFO] Connected device: none (${dev.error})`);
+      } else if (dev.needsAuth) {
+        console.log(`  [WARN] Connected device (${dev.serial}): requires interactive 'adb shell auth'`);
+      } else {
+        console.log(
+          `  [OK] Connected device (${dev.serial}): slot=${dev.slotId || "unknown"} runtime=${dev.runtimeVersion || "?"} apiLevel=${dev.apiLevel ?? "?"} activeApp=${dev.activeApp || "?"}`
+        );
+      }
+    }
+    return;
+  }
+
+  if (cmd === "run") {
+    const cwd = path.resolve(parseFlag(args, "--cwd") ?? process.cwd());
+    const serial = parseFlag(args, "--serial");
+    const page = parseFlag(args, "--page") ?? "index";
+    const cliFlag = parseOpenSourceFlag(args);
+    if (cliFlag !== undefined) process.env.OPENFALCON_OPEN_SOURCE = cliFlag ? "1" : "0";
+    await viteBuild({ root: cwd });
+    const mf = JSON.parse(fs.readFileSync(path.join(cwd, "manifest.json"), "utf8"));
+    const amrPath = path.join(cwd, "dist", `${mf.appid}.amr`);
+    const v = verifyAmr(amrPath);
+    if (!v.ok) {
+      console.error(`[falcon run] Verify failed:\n  ${v.errors.join("\n  ")}`);
+      process.exit(1);
+    }
+    const res = deployAndRunAmr(amrPath, mf.appid, { serial, page });
+    if (!res.ok) {
+      console.error(`[falcon run] Deploy failed: ${res.error}`);
+      process.exit(1);
+    }
+    console.log(`\x1b[32m[falcon run]\x1b[0m Launched ${mf.appid} (${page}) on device`);
+    return;
+  }
+
+  if (cmd === "logs") {
+    const serial = parseFlag(args, "--serial");
+    const tailStr = parseFlag(args, "--tail");
+    const tail = tailStr ? Number(tailStr) : undefined;
+    const mode = args.includes("--on")
+      ? "on"
+      : args.includes("--off")
+      ? "off"
+      : args.includes("--clear")
+      ? "clear"
+      : undefined;
+    const res = readDeviceLogs({ serial, tail, mode });
+    if (res.stdout) console.log(res.stdout);
+    if (!res.ok) {
+      console.error(res.stderr || "Failed reading device logs");
+      process.exit(1);
+    }
+    return;
+  }
+
   if (cmd === "dev") {
     const cwd = path.resolve(parseFlag(args, "--cwd") ?? process.cwd());
     const profKey = (parseFlag(args, "--profile") ?? "x3s").toLowerCase();
@@ -394,10 +436,45 @@ async function runCli() {
       process.exit(1);
     }
 
+    const useAdb = args.includes("--adb");
+    const forceWeb = args.includes("--web");
+    const forceNative = args.includes("--native");
+    const portStr = parseFlag(args, "--port");
+    const port = portStr ? Number(portStr) : 5173;
+    const noOpen = args.includes("--no-open");
+
+    if (useAdb) {
+      const serial = parseFlag(args, "--serial");
+      const mf = JSON.parse(fs.readFileSync(path.join(cwd, "manifest.json"), "utf8"));
+      const appId: string = mf.appid;
+      const amrPath = path.join(cwd, "dist", `${appId}.amr`);
+      const watcher = await viteBuild({ root: cwd, build: { emptyOutDir: false, watch: {} } });
+      if (watcher && "on" in watcher) {
+        (watcher as any).on("event", (ev: any) => {
+          if (ev.code === "BUNDLE_END") {
+            const dep = deployAndRunAmr(amrPath, appId, { serial, page: "index" });
+            if (dep.ok) console.log(`\x1b[32m[falcon dev --adb]\x1b[0m Pushed & restarted ${appId}`);
+            else console.error(`\x1b[31m[falcon dev --adb]\x1b[0m Deploy failed: ${dep.error}`);
+          }
+        });
+      }
+      return;
+    }
+
     const hostBin = locateHostMiniAppBinary(cwd);
+    if (forceWeb || (!forceNative && !hostBin)) {
+      await startWebSimulator({
+        cwd,
+        preset,
+        port,
+        openBrowser: !noOpen,
+      });
+      return;
+    }
+
     if (!hostBin) {
       console.error(
-        "[falcon] Could not locate OpenFalcon host simulator binary. Build `openfalcon` first or set OPENFALCON_HOST_BIN."
+        "[falcon] Native host simulator binary not found. Use `falcon dev --web` or set OPENFALCON_HOST_BIN."
       );
       process.exit(1);
     }
@@ -421,8 +498,9 @@ async function runCli() {
     fs.mkdirSync(sharedDir, { recursive: true });
     fs.mkdirSync(tmpDir, { recursive: true });
 
+    const linkType = process.platform === "win32" ? "junction" : "dir";
     const appLink = path.join(pkgDir, appId);
-    fs.symlinkSync(distDir, appLink, "dir");
+    fs.symlinkSync(distDir, appLink, linkType);
 
     const role = mf.openfalcon?.role as string | undefined;
     const isLauncherRole = role === "launcher";
@@ -445,7 +523,7 @@ async function runCli() {
         const sampleId = sampleMf.appid || "org.openpen.starter";
         if (sampleId !== appId) {
           const sampleLink = path.join(pkgDir, sampleId);
-          fs.symlinkSync(sampleDist, sampleLink, "dir");
+          fs.symlinkSync(sampleDist, sampleLink, linkType);
           packageEntries.push({
             appid: sampleId,
             appName: sampleMf.appName || sampleId,
