@@ -5,7 +5,12 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { packDirectoryToAmr } from "@openfalcon/vite-plugin";
+import {
+  packDirectoryToAmr,
+  parseEnvOpenSource,
+  persistOpenSourceToManifest,
+  promptOpenSourcePreference,
+} from "@openfalcon/vite-plugin";
 import { build as viteBuild } from "vite";
 
 export interface SimulatorDevicePreset {
@@ -144,6 +149,43 @@ function parseFlag(args: string[], flag: string, fallback?: string): string | un
   return fallback;
 }
 
+function parseOpenSourceFlag(args: string[]): boolean | undefined {
+  const hasOpen = args.includes("--open-source");
+  const hasClosed = args.includes("--closed-source");
+  if (hasOpen && hasClosed) {
+    console.error("[falcon] Cannot pass both --open-source and --closed-source");
+    process.exit(1);
+  }
+  if (hasOpen) return true;
+  if (hasClosed) return false;
+  return undefined;
+}
+
+function locateStarterTemplateDir(): string | null {
+  const cliDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(cliDir, "../../../templates/starter-strip-app"),
+    path.resolve(cliDir, "../../templates/starter-strip-app"),
+  ];
+  for (const cand of candidates) {
+    if (fs.existsSync(path.join(cand, "manifest.json"))) return cand;
+  }
+  return null;
+}
+
+function copyTemplateRecursive(src: string, dest: string) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    if (ent.name === "node_modules" || ent.name === "dist" || ent.name.endsWith(".amr")) {
+      continue;
+    }
+    const s = path.join(src, ent.name);
+    const d = path.join(dest, ent.name);
+    if (ent.isDirectory()) copyTemplateRecursive(s, d);
+    else if (ent.isFile()) fs.copyFileSync(s, d);
+  }
+}
+
 function printHelp() {
   console.log(`OpenFalcon SDK CLI (v0.1.0)
 
@@ -151,8 +193,13 @@ Usage:
   falcon <command> [options]
 
 Commands:
+  create <dir> [options]              Create a new OpenFalcon MiniApp project and choose source policy
+                                        [--name <appName>] [--appid <appid>] [--open-source | --closed-source]
+  init [--cwd <dir>] [options]        Configure openfalcon.openSource in manifest.json
+                                        [--open-source | --closed-source]
   profiles                            List built-in dictionary pen hardware presets
-  build [--cwd <dir>]                 Compile .vue/TS project and package dual-entry .amr
+  build [--cwd <dir>] [options]       Compile .vue/TS project and package dual-entry .amr
+                                        [--open-source | --closed-source]
   pack <dir> [out.amr]                Package an unpacked MiniApp directory into .amr
   dev [--cwd <dir>] [--profile <id>]  Launch Host simulator with live-reload (r3 | x3s | x7pro | p5 | x6pro)
   inspect <subcmd> [args...]          Control running simulator via Unix socket:
@@ -179,8 +226,108 @@ async function runCli() {
     return;
   }
 
+  if (cmd === "create") {
+    const rawTarget = args[1] && !args[1].startsWith("-") ? args[1] : undefined;
+    if (!rawTarget) {
+      console.error("[falcon] Usage: falcon create <dir> [--name <appName>] [--appid <appid>] [--open-source | --closed-source]");
+      process.exit(1);
+    }
+    const targetDir = path.resolve(rawTarget);
+    if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0) {
+      console.error(`[falcon] Target directory is not empty: ${targetDir}`);
+      process.exit(1);
+    }
+    const tplDir = locateStarterTemplateDir();
+    if (!tplDir) {
+      console.error("[falcon] Could not locate templates/starter-strip-app.");
+      process.exit(1);
+    }
+
+    const appName = parseFlag(args, "--name") ?? path.basename(targetDir);
+    const defaultAppId = `org.openpen.${path
+      .basename(targetDir)
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "app"}`;
+    const appid = parseFlag(args, "--appid") ?? defaultAppId;
+    const cliFlag = parseOpenSourceFlag(args);
+    const envFlag = parseEnvOpenSource(process.env.OPENFALCON_OPEN_SOURCE);
+
+    let openSource: boolean;
+    if (cliFlag !== undefined) {
+      openSource = cliFlag;
+    } else if (envFlag !== undefined) {
+      openSource = envFlag;
+    } else if (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI) {
+      openSource = await promptOpenSourcePreference(appName);
+    } else {
+      openSource = false;
+    }
+
+    copyTemplateRecursive(tplDir, targetDir);
+
+    const mfPath = path.join(targetDir, "manifest.json");
+    const mf = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+    mf.appName = appName;
+    mf.appid = appid;
+    mf.openfalcon = { ...(mf.openfalcon ?? {}), openSource };
+    fs.writeFileSync(mfPath, JSON.stringify(mf, null, 2) + "\n");
+
+    const pkgPath = path.join(targetDir, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    pkg.name = path.basename(targetDir).toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "openfalcon-app";
+    const sdkRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+    const relFromSdk = path.relative(sdkRoot, targetDir);
+    const insideWorkspace = relFromSdk !== "" && !relFromSdk.startsWith("..") && !path.isAbsolute(relFromSdk);
+    if (!insideWorkspace) {
+      for (const sec of ["dependencies", "devDependencies"] as const) {
+        if (pkg[sec]) {
+          for (const [k, v] of Object.entries(pkg[sec])) {
+            if (v === "workspace:*") pkg[sec][k] = "^0.1.0";
+          }
+        }
+      }
+    }
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+
+    console.log(
+      `\x1b[32m[falcon]\x1b[0m Created project '${appName}' (${appid}) at ${targetDir} (openSource=${openSource})`
+    );
+    return;
+  }
+
+  if (cmd === "init") {
+    const cwd = path.resolve(parseFlag(args, "--cwd") ?? process.cwd());
+    const mfPath = path.join(cwd, "manifest.json");
+    if (!fs.existsSync(mfPath)) {
+      console.error(`[falcon] Missing manifest.json in ${cwd}`);
+      process.exit(1);
+    }
+    const mf = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+    const cliFlag = parseOpenSourceFlag(args);
+    let openSource: boolean;
+    if (cliFlag !== undefined) {
+      openSource = cliFlag;
+    } else if (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI) {
+      openSource = await promptOpenSourcePreference(mf.appName || mf.appid);
+    } else {
+      openSource = false;
+    }
+    persistOpenSourceToManifest(mfPath, openSource);
+    console.log(`[falcon] Updated openfalcon.openSource = ${openSource} in ${mfPath}`);
+    return;
+  }
+
   if (cmd === "build") {
     const cwd = path.resolve(parseFlag(args, "--cwd") ?? process.cwd());
+    const cliFlag = parseOpenSourceFlag(args);
+    if (cliFlag !== undefined) {
+      const mfPath = path.join(cwd, "manifest.json");
+      if (fs.existsSync(mfPath)) {
+        persistOpenSourceToManifest(mfPath, cliFlag);
+      }
+      process.env.OPENFALCON_OPEN_SOURCE = cliFlag ? "1" : "0";
+    }
     await viteBuild({ root: cwd });
     return;
   }
@@ -242,6 +389,8 @@ async function runCli() {
     const mf = JSON.parse(fs.readFileSync(path.join(cwd, "manifest.json"), "utf8"));
     const appId: string = mf.appid;
     const distDir = path.join(cwd, "dist");
+
+    process.env.OPENFALCON_DEV = "1";
 
     // Initial build (without needing to zip .amr on every watch rebuild)
     await viteBuild({ root: cwd });

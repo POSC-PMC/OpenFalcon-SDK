@@ -4,18 +4,27 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import type { AppManifest } from "@openfalcon/types";
 import type { Plugin, ResolvedConfig } from "vite";
+import { compileQuickJsBc5Module } from "./compile-bc-v5.js";
 import { extractAndEmitMaterialIcons } from "./md-icons.js";
 import { packDirectoryToAmr } from "./pack-amr.js";
 import { compileOpenFalconSfc } from "./sfc.js";
+import { resolveBuildOpenSourcePolicy } from "./source-policy.js";
 import {
   buildStockFallbackAppScript,
   buildStockFallbackIndexScript,
   encodeQuickJsV1EvalModule,
 } from "./stub-bc-v1.js";
 
+export { compileQuickJsBc5Module } from "./compile-bc-v5.js";
 export { extractAndEmitMaterialIcons, normalizeMdIconName } from "./md-icons.js";
 export { packDirectoryToAmr } from "./pack-amr.js";
 export { compileOpenFalconSfc, parseStripCssToStyleMap } from "./sfc.js";
+export {
+  parseEnvOpenSource,
+  persistOpenSourceToManifest,
+  promptOpenSourcePreference,
+  resolveBuildOpenSourcePolicy,
+} from "./source-policy.js";
 export {
   buildStockFallbackAppScript,
   buildStockFallbackIndexScript,
@@ -81,6 +90,25 @@ export interface OpenFalconPluginOptions {
   minApiLevel?: number;
   /** Additional Material Symbol names to pre-bundle into `assets/md-icons/`. */
   icons?: string[];
+  /**
+   * Override whether to keep readable JS source (`true`) or precompile to
+   * debug-stripped QuickJS BC_VERSION=5 bytecode and strip `.js` source (`false`).
+   */
+  openSource?: boolean;
+}
+
+function collectFilesInDir(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      results.push(...collectFilesInDir(full));
+    } else if (ent.isFile()) {
+      results.push(full);
+    }
+  }
+  return results.sort();
 }
 
 function copyDirRecursive(src: string, dest: string) {
@@ -98,6 +126,9 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
   let resolvedConfig: ResolvedConfig;
   let rootDir = process.cwd();
   let mcuDir: string | null = null;
+  let effectiveOpenSource = true;
+  let isDevOrWatch = false;
+  let buildFailed = false;
   const seenSourceChunks: string[] = [];
 
   return {
@@ -105,7 +136,14 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
     enforce: "pre",
 
     buildStart() {
+      buildFailed = false;
       seenSourceChunks.length = 0;
+    },
+
+    buildEnd(err) {
+      if (err) {
+        buildFailed = true;
+      }
     },
 
     resolveId(source, importer) {
@@ -137,7 +175,7 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
       return null;
     },
 
-    config(userConfig) {
+    async config(userConfig, env) {
       rootDir = userConfig.root ? path.resolve(userConfig.root) : process.cwd();
       const defaultTs = path.join(rootDir, "src/app.ts");
       const entryFile = options.entry
@@ -146,12 +184,26 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
           ? defaultTs
           : path.join(rootDir, "src/app.js");
 
+      const manifestSrc = path.resolve(rootDir, options.manifestPath ?? "manifest.json");
+      isDevOrWatch =
+        env.command === "serve" ||
+        Boolean(userConfig.build?.watch) ||
+        process.env.OPENFALCON_DEV === "1";
+
+      const policy = await resolveBuildOpenSourcePolicy({
+        manifestPath: manifestSrc,
+        explicitOption: options.openSource,
+        isDevOrWatch,
+      });
+      effectiveOpenSource = policy.openSource;
+
       return {
         build: {
           outDir: userConfig.build?.outDir ?? "dist",
           emptyOutDir: true,
           target: "es2022",
-          minify: false,
+          minify: effectiveOpenSource ? (userConfig.build?.minify ?? false) : (userConfig.build?.minify ?? "esbuild"),
+          sourcemap: effectiveOpenSource ? userConfig.build?.sourcemap : false,
           cssCodeSplit: false,
           lib: {
             entry: entryFile,
@@ -192,7 +244,8 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
       };
     },
 
-    closeBundle() {
+    async closeBundle() {
+      if (buildFailed) return;
       const outDir = path.resolve(rootDir, resolvedConfig.build.outDir);
       const manifestSrc = path.resolve(rootDir, options.manifestPath ?? "manifest.json");
       if (!fs.existsSync(manifestSrc)) {
@@ -200,14 +253,18 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
       }
 
       const rawManifest = JSON.parse(fs.readFileSync(manifestSrc, "utf8")) as AppManifest;
+      const openfalconCfg: NonNullable<AppManifest["openfalcon"]> = {
+        designHeight: 240,
+        ...rawManifest.openfalcon,
+        entry: "of_app/app.js",
+        minApiLevel: Math.max(options.minApiLevel ?? 1, rawManifest.openfalcon?.minApiLevel ?? 1),
+      };
+      if (!isDevOrWatch) {
+        openfalconCfg.openSource = effectiveOpenSource;
+      }
       const mergedManifest: AppManifest = {
         ...rawManifest,
-        openfalcon: {
-          designHeight: 240,
-          ...rawManifest.openfalcon,
-          entry: "of_app/app.js",
-          minApiLevel: Math.max(options.minApiLevel ?? 1, rawManifest.openfalcon?.minApiLevel ?? 1),
-        },
+        openfalcon: openfalconCfg,
       };
 
       fs.mkdirSync(outDir, { recursive: true });
@@ -231,6 +288,36 @@ export function openfalcon(options: OpenFalconPluginOptions = {}): Plugin {
         if (fs.existsSync(iconSrc) && path.resolve(iconSrc) !== path.resolve(iconDst)) {
           fs.mkdirSync(path.dirname(iconDst), { recursive: true });
           fs.copyFileSync(iconSrc, iconDst);
+        }
+      }
+
+      // Either precompile `of_app/*.js` -> `of_app/*.js.bin` (BC_VERSION=5, JS_STRIP_DEBUG) and strip `.js`,
+      // or clean up stale `.js.bin` files when keeping source (e.g. `openSource: true` or `falcon dev`).
+      const ofAppDir = path.join(outDir, "of_app");
+      const ofAppFiles = collectFilesInDir(ofAppDir);
+      if (!effectiveOpenSource && !isDevOrWatch) {
+        let compiledCount = 0;
+        for (const fullFile of ofAppFiles) {
+          if (fullFile.endsWith(".map")) {
+            fs.unlinkSync(fullFile);
+            continue;
+          }
+          if (!fullFile.endsWith(".js")) continue;
+          const relJs = path.relative(outDir, fullFile).replace(/\\/g, "/");
+          const jsCode = fs.readFileSync(fullFile, "utf8");
+          const bc = await compileQuickJsBc5Module(relJs, jsCode, { stripDebug: true });
+          fs.writeFileSync(`${fullFile}.bin`, bc);
+          fs.unlinkSync(fullFile);
+          compiledCount++;
+        }
+        resolvedConfig.logger.info(
+          `\x1b[36m[openfalcon:bytecode]\x1b[0m Precompiled ${compiledCount} module(s) to QuickJS BC_VERSION=5 (.js.bin) and stripped JS source`
+        );
+      } else {
+        for (const fullFile of ofAppFiles) {
+          if (fullFile.endsWith(".js.bin") || (isDevOrWatch && fullFile.endsWith(".map"))) {
+            fs.unlinkSync(fullFile);
+          }
         }
       }
 

@@ -68,6 +68,12 @@ export interface OpenFalconManifestConfig {
   permissions?: string[];
   requires?: DeviceCapability[];
   optionalCapabilities?: DeviceCapability[];
+  /**
+   * Whether to keep readable JS source (`of_app/*.js`) in the `.amr` package (`true`)
+   * or precompile to debug-stripped QuickJS BC_VERSION=5 bytecode (`of_app/*.js.bin`)
+   * and strip `.js` source (`false`).
+   */
+  openSource?: boolean;
 }
 
 export interface AppManifest {
