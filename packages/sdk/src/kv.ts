@@ -47,6 +47,84 @@ export function kvRemove(key: string): void {
   else if (typeof s.removeItem === "function") s.removeItem(key);
 }
 
+export function kvKeys(): string[] {
+  const s = storageMod();
+  const n = getNativeModule("storage");
+  const raw =
+    typeof s?.keysSync === "function"
+      ? s.keysSync()
+      : typeof s?.getKeysSync === "function"
+      ? s.getKeysSync()
+      : typeof s?.getAllKeys === "function"
+      ? s.getAllKeys()
+      : typeof n?.keysSync === "function"
+      ? n.keysSync()
+      : typeof n?.getKeysSync === "function"
+      ? n.getKeysSync()
+      : [];
+  return Array.isArray(raw) ? raw.map(String) : [];
+}
+
+export function kvHas(key: string): boolean {
+  return kvGet(key) !== null;
+}
+
+export function kvClear(): void {
+  const s = storageMod();
+  if (!s) return;
+  if (typeof s.clear === "function") s.clear();
+  else if (typeof s.clearStorage === "function") s.clearStorage();
+}
+
+export interface PreferencesStore {
+  get(key: string, defaultValue?: string | null): string | null;
+  set(key: string, value: string): void;
+  getJson<T>(key: string, fallback: T): T;
+  setJson(key: string, value: unknown): void;
+  has(key: string): boolean;
+  remove(key: string): void;
+  keys(): string[];
+  clear(): void;
+}
+
+/**
+ * Android SharedPreferences-style namespaced KV store.
+ */
+export function createPreferences(namespace: string): PreferencesStore {
+  const prefix = `${namespace.replace(/[^a-zA-Z0-9._-]/g, "_")}:`;
+  return {
+    get(key: string, defaultValue: string | null = null): string | null {
+      const v = kvGet(prefix + key);
+      return v === null ? defaultValue : v;
+    },
+    set(key: string, value: string): void {
+      kvSet(prefix + key, value);
+    },
+    getJson<T>(key: string, fallback: T): T {
+      return kvGetJson<T>(prefix + key, fallback);
+    },
+    setJson(key: string, value: unknown): void {
+      kvSetJson(prefix + key, value);
+    },
+    has(key: string): boolean {
+      return kvHas(prefix + key);
+    },
+    remove(key: string): void {
+      kvRemove(prefix + key);
+    },
+    keys(): string[] {
+      return kvKeys()
+        .filter((k) => k.startsWith(prefix))
+        .map((k) => k.slice(prefix.length));
+    },
+    clear(): void {
+      for (const k of kvKeys()) {
+        if (k.startsWith(prefix)) kvRemove(k);
+      }
+    },
+  };
+}
+
 export interface PageStateHandle<T extends Record<string, any>> {
   /** Restores saved snapshot (if evicted on 128 MB Lite devices) merged over initial defaults. */
   load(): T;

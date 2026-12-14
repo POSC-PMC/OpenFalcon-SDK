@@ -1,11 +1,12 @@
 {
   "appName": "OpenFalcon 示例",
   "appid": "org.openpen.starter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "icon": "",
   "openfalcon": {
     "minApiLevel": 1,
     "designHeight": 240,
-    "openSource": true
+    "openSource": true,
+    "permissions": ["dev.inspector"]
   }
 }

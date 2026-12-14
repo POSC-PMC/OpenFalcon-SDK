@@ -13,6 +13,16 @@ export type KnownCapability =
   | "zip"
   | "crypto"
   | "http"
+  | "http.stream"
+  | "http.download"
+  | "zip.pack"
+  | "crypto.sha256"
+  | "crypto.hmac"
+  | "clipboard"
+  | "wakelock"
+  | "dev.inspector"
+  | "broadcast"
+  | "ime.prompt"
   | "kv"
   | "canvas.2d"
   | "canvas.framebuffer"
@@ -64,7 +74,11 @@ export type ShellPermission =
   | "shell.launcher"
   | "shell.sysui"
   | "shell.settings"
+  | "dev.inspector"
+  | "pm.install"
   | (string & {});
+
+export type AppPermission = ShellPermission;
 
 export interface SysUiPagesConfig {
   /** Control & notification shade entry page (default: `"index"`). */
@@ -211,6 +225,17 @@ export interface FileStatInfo {
   isDirectory: boolean;
 }
 
+export interface AbortSignalLike {
+  readonly aborted: boolean;
+  readonly reason?: unknown;
+  addEventListener?(
+    type: "abort",
+    listener: (...args: any[]) => void,
+    options?: { once?: boolean } | boolean
+  ): void;
+  removeEventListener?(type: "abort", listener: (...args: any[]) => void): void;
+}
+
 export interface HttpRequestOptions {
   url: string;
   method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD" | "PATCH";
@@ -218,6 +243,7 @@ export interface HttpRequestOptions {
   data?: string | Record<string, unknown> | ArrayBuffer | Uint8Array;
   timeout?: number;
   responseType?: "text" | "json" | "arraybuffer";
+  signal?: AbortSignalLike;
 }
 
 export interface HttpResponse<T = unknown> {
@@ -226,6 +252,262 @@ export interface HttpResponse<T = unknown> {
   headers: Record<string, string>;
   data: T;
   rawText?: string;
+}
+
+export interface HttpStreamOptions {
+  url: string;
+  method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD" | "PATCH";
+  headers?: Record<string, string>;
+  body?: string | Record<string, unknown> | ArrayBuffer | Uint8Array;
+  timeout?: number;
+  binary?: boolean;
+  signal?: AbortSignalLike;
+}
+
+export interface HttpStreamCallbacks {
+  onHeaders?: (status: number, headers: Record<string, string>) => void;
+  onChunk?: (chunk: ArrayBuffer | string) => void;
+  onComplete?: (result: {
+    ok: boolean;
+    status: number;
+    headers: Record<string, string>;
+    error?: string;
+  }) => void;
+  onError?: (error: { status: number; error?: string; aborted?: boolean }) => void;
+}
+
+export interface HttpStreamHandle {
+  reqId: string | number;
+  abort: () => boolean;
+}
+
+export interface SseEvent {
+  event: string;
+  data: string;
+  id?: string;
+  retry?: number;
+}
+
+export interface FetchSseOptions {
+  url: string;
+  method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+  headers?: Record<string, string>;
+  body?: string | Record<string, unknown> | ArrayBuffer | Uint8Array;
+  timeout?: number;
+  signal?: AbortSignalLike;
+  onOpen?: (status: number, headers: Record<string, string>) => void;
+  onEvent: (event: SseEvent) => void;
+  onDone?: () => void;
+  onError?: (error: Error) => void;
+}
+
+export interface DownloadProgress {
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+export interface DownloadOptions {
+  url: string;
+  destUri: string;
+  method?: "GET" | "POST";
+  headers?: Record<string, string>;
+  timeout?: number;
+  signal?: AbortSignalLike;
+  onProgress?: (progress: DownloadProgress) => void;
+}
+
+export interface DownloadResult {
+  ok: boolean;
+  status: number;
+  path: string;
+  bytesWritten: number;
+  error?: string;
+}
+
+export interface FsCopyOptions {
+  overwrite?: boolean;
+}
+
+export interface FsRangeOptions {
+  offset?: number;
+  length?: number;
+}
+
+export interface StorageSpaceInfo {
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  availableBytes: number;
+  usedBytes: number;
+}
+
+export interface ZipPackResult {
+  ok: boolean;
+  path: string;
+  entries: number;
+  bytesWritten: number;
+  error?: string;
+}
+
+export interface ZipEntryInfo {
+  name: string;
+  size: number;
+  compressedSize: number;
+  isDirectory: boolean;
+}
+
+export type CryptoAlgorithm = "md5" | "sha1" | "sha256";
+export type CryptoEncoding = "hex" | "base64" | "buffer";
+
+export type SqliteParamValue = string | number | boolean | null | ArrayBuffer | Uint8Array;
+export type SqliteBindParams = SqliteParamValue[] | Record<string, SqliteParamValue>;
+
+export interface SqliteOpenOptions {
+  readonly?: boolean;
+  flags?: number;
+}
+
+export interface SqliteRunResult {
+  changes: number;
+  lastInsertRowid: number;
+}
+
+export interface SqliteStatement {
+  bind(params?: SqliteBindParams): SqliteStatement;
+  step(): boolean;
+  row<T = Record<string, unknown>>(): T | null;
+  get<T = Record<string, unknown>>(params?: SqliteBindParams): T | null;
+  all<T = Record<string, unknown>>(params?: SqliteBindParams): T[];
+  run(params?: SqliteBindParams): SqliteRunResult;
+  reset(): SqliteStatement;
+  clearBindings(): SqliteStatement;
+  finalize(): void;
+  columnNames(): string[];
+  parameterNames(): string[];
+}
+
+export interface SqliteDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  run(sql: string, params?: SqliteBindParams): SqliteRunResult;
+  get<T = Record<string, unknown>>(sql: string, params?: SqliteBindParams): T | null;
+  all<T = Record<string, unknown>>(sql: string, params?: SqliteBindParams): T[];
+  transaction<T>(fn: (db: SqliteDatabase) => T): T;
+  close(): void;
+}
+
+export interface MemoryInfo {
+  jsHeapUsedBytes: number;
+  jsHeapLimitBytes: number;
+  jsMallocSizeBytes: number;
+  jsObjectCount: number;
+  jsMemoryUsedCount: number;
+  processRssBytes: number;
+  processVmBytes: number;
+  systemTotalBytes: number;
+  systemAvailableBytes: number;
+  deviceRamMb: number;
+}
+
+export interface ImePromptOptions {
+  text?: string;
+  placeholder?: string;
+  maxLength?: number;
+  inputType?: "text" | "number" | "digit" | "phone" | "tel" | "password" | "ascii" | "email" | "url";
+  keyboardMode?: "default" | "pinyin9" | "pinyin26";
+  capsLockSwitchOn?: boolean;
+}
+
+export interface ImePromptResult {
+  confirmed: boolean;
+  text: string;
+}
+
+export interface InstallPackageResult {
+  ok: boolean;
+  appId: string;
+  error?: string;
+}
+
+export interface BroadcastMessage<T = unknown> {
+  action: string;
+  senderAppId: string;
+  payload: T;
+  timestampMs: number;
+}
+
+export interface JsLogEntry {
+  seq: number;
+  timestampMs: number;
+  level: string;
+  appId: string;
+  message: string;
+}
+
+export interface JsLogSnapshot {
+  verbose: boolean;
+  entries: JsLogEntry[];
+}
+
+export interface JsErrorEntry {
+  seq: number;
+  timestampMs: number;
+  appId: string;
+  source: string;
+  message: string;
+}
+
+export interface DomInspectNode {
+  tag: string;
+  id?: string;
+  text?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  clipW?: number;
+  clipH?: number;
+  overflowX?: boolean;
+  overflowY?: boolean;
+  children?: DomInspectNode[];
+}
+
+export interface DomInspectReport {
+  appId: string;
+  screenWidth: number;
+  screenHeight: number;
+  overflowCount?: number;
+  overflowNodes?: Array<{
+    tag: string;
+    id?: string;
+    text?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }>;
+  root?: DomInspectNode | null;
+  error?: string;
+}
+
+export interface ViewportCaptureResult {
+  ok: boolean;
+  path: string;
+  uri?: string;
+  error?: string;
+}
+
+export interface StripCssValidationIssue {
+  property: string;
+  value?: string;
+  reason: string;
+  line?: number;
+}
+
+export interface StripCssValidationResult {
+  valid: boolean;
+  issues: StripCssValidationIssue[];
+  warnings: StripCssValidationIssue[];
 }
 
 export interface BatteryStatus {

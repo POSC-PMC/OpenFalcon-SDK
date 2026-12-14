@@ -4,7 +4,11 @@ import type {
   BatteryStatus,
   BluetoothStatus,
   GripHand,
+  ImePromptOptions,
+  ImePromptResult,
+  InstallPackageResult,
   InstalledAppSummary,
+  MemoryInfo,
   SystemSnapshot,
   WifiStatus,
 } from "@openfalcon/types";
@@ -175,4 +179,82 @@ export function setWifiEnabled(enabled: boolean): boolean {
 export function setBluetoothEnabled(enabled: boolean): boolean {
   const ofMod = getNativeModule("openfalcon");
   return Boolean(ofMod?.setBluetoothEnabled?.(enabled));
+}
+
+export function setKeepScreenOn(keepOn: boolean): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.setKeepScreenOn?.(Boolean(keepOn)));
+}
+
+export function isKeepScreenOn(): boolean {
+  const ofMod = getNativeModule("openfalcon");
+  return Boolean(ofMod?.isKeepScreenOn?.());
+}
+
+export async function openIme(options: ImePromptOptions = {}): Promise<ImePromptResult> {
+  const ofMod = getNativeModule("openfalcon");
+  if (typeof ofMod?.openIme === "function") {
+    const res = await ofMod.openIme(options);
+    return {
+      confirmed: Boolean(res?.confirmed),
+      text: typeof res?.text === "string" ? res.text : String(res?.text ?? ""),
+    };
+  }
+  const g = getNativeModule("global");
+  if (typeof g?.startTextEdit === "function") {
+    return new Promise<ImePromptResult>((resolve) => {
+      g.startTextEdit(options, (_id: string, rawPayload: string) => {
+        try {
+          const parsed = typeof rawPayload === "string" ? JSON.parse(rawPayload) : rawPayload;
+          resolve({
+            confirmed: Boolean(parsed?.editConfirmed),
+            text: String(parsed?.text ?? ""),
+          });
+        } catch {
+          resolve({ confirmed: false, text: options.text ?? "" });
+        }
+      });
+    });
+  }
+  throw new Error("[OpenFalcon SDK] Native IME unavailable");
+}
+
+export function getMemoryInfo(): MemoryInfo | null {
+  const ofMod = getNativeModule("openfalcon");
+  const info = ofMod?.getMemoryInfo?.();
+  if (!info || typeof info !== "object") return null;
+  return {
+    jsHeapUsedBytes: Number(info.jsHeapUsedBytes ?? 0),
+    jsHeapLimitBytes: Number(info.jsHeapLimitBytes ?? 0),
+    jsMallocSizeBytes: Number(info.jsMallocSizeBytes ?? 0),
+    jsObjectCount: Number(info.jsObjectCount ?? 0),
+    jsMemoryUsedCount: Number(info.jsMemoryUsedCount ?? 0),
+    processRssBytes: Number(info.processRssBytes ?? 0),
+    processVmBytes: Number(info.processVmBytes ?? 0),
+    systemTotalBytes: Number(info.systemTotalBytes ?? 0),
+    systemAvailableBytes: Number(info.systemAvailableBytes ?? 0),
+    deviceRamMb: Number(info.deviceRamMb ?? 0),
+  };
+}
+
+export function installPackage(amrUri: string): InstallPackageResult {
+  const ofMod = getNativeModule("openfalcon");
+  if (typeof ofMod?.installPackage === "function") {
+    const r = ofMod.installPackage(amrUri);
+    return {
+      ok: Boolean(r?.ok),
+      appId: String(r?.appId ?? ""),
+      error: typeof r?.error === "string" && r.error ? r.error : undefined,
+    };
+  }
+  const pm = getNativeModule("pm");
+  if (typeof pm?.installPackage === "function") {
+    const rc = Number(pm.installPackage(amrUri));
+    return {
+      ok: rc === 0,
+      appId: "",
+      error: rc === 0 ? undefined : `pm.installPackage failed (${rc})`,
+    };
+  }
+  return { ok: false, appId: "", error: "installPackage unavailable" };
 }

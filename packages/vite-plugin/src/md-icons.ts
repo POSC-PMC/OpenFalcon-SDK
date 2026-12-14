@@ -89,6 +89,22 @@ export function extractAndEmitMaterialIcons(
     if (code.includes("MdChip")) {
       discovered.add("check");
     }
+    if (code.includes("MdTextField")) {
+      discovered.add("close");
+    }
+    if (code.includes("MdPromptBar")) {
+      discovered.add("mic");
+      discovered.add("send");
+      discovered.add("stop");
+      discovered.add("document-scanner");
+    }
+    if (code.includes("MdCodeView")) {
+      discovered.add("content-copy");
+      discovered.add("check");
+    }
+    if (code.includes("MdEmptyState")) {
+      discovered.add("inbox");
+    }
     let m: RegExpExecArray | null;
     while ((m = mdPrefixRe.exec(code)) !== null) {
       discovered.add(normalizeMdIconName(m[1]));

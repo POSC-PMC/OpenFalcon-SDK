@@ -65,3 +65,79 @@ export function spxToPx(spx: number, designHeight = 240): number {
   const vh = getRuntimeInfo().screenHeight || 240;
   return (vh * spx) / (designHeight > 1 ? designHeight : 240);
 }
+
+/**
+ * Converts logical viewport pixels back into Strip Pixels (`spx`).
+ */
+export function pxToSpx(px: number, designHeight = 240): number {
+  const vh = getRuntimeInfo().screenHeight || 240;
+  return (px * (designHeight > 1 ? designHeight : 240)) / (vh > 1 ? vh : 240);
+}
+
+export function isLiteTier(): boolean {
+  return getRuntimeInfo().tier === "lite";
+}
+
+export function isProTier(): boolean {
+  return getRuntimeInfo().tier === "pro";
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, Math.max(0, Number(ms) || 0));
+  });
+}
+
+export function debounce<T extends (...args: any[]) => any>(
+  fn: T,
+  waitMs = 150
+): ((...args: Parameters<T>) => void) & { cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wrapped = (...args: Parameters<T>) => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      fn(...args);
+    }, Math.max(0, waitMs));
+  };
+  wrapped.cancel = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  return wrapped;
+}
+
+export function throttle<T extends (...args: any[]) => any>(
+  fn: T,
+  intervalMs = 150
+): ((...args: Parameters<T>) => void) & { cancel: () => void } {
+  let lastRun = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wrapped = (...args: Parameters<T>) => {
+    const now = Date.now();
+    const remain = intervalMs - (now - lastRun);
+    if (remain <= 0) {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      lastRun = now;
+      fn(...args);
+    } else if (timer === undefined) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        lastRun = Date.now();
+        fn(...args);
+      }, remain);
+    }
+  };
+  wrapped.cancel = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  return wrapped;
+}

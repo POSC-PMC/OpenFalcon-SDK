@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { navigateBack } from "@openfalcon/sdk";
+import { navigateBack, openIme, setClipboardText } from "@openfalcon/sdk";
 import type { CreateElementFn } from "@openfalcon/types";
 import { MdShape, useMdColors } from "./tokens.js";
 
@@ -935,6 +935,852 @@ export const MdScroller = {
       },
       this.$slots.default || []
     );
+  },
+};
+
+/**
+ * Material 3 Strip Text Field (`openIme`-backed input box for 240p screens).
+ */
+export const MdTextField = {
+  name: "MdTextField",
+  props: {
+    value: { type: String, default: "" },
+    placeholder: { type: String, default: "点击输入..." },
+    label: { type: String, default: "" },
+    inputType: { type: String, default: "text" },
+    keyboardMode: { type: String, default: "default" },
+    maxLength: { type: Number, default: -1 },
+    clearable: { type: Boolean, default: true },
+    readonly: { type: Boolean, default: false },
+    multiline: { type: Boolean, default: false },
+    disabled: { type: Boolean, default: false },
+    leadingIcon: { type: String, default: "" },
+  },
+  data() {
+    return { editing: false };
+  },
+  methods: {
+    async triggerEdit(this: any) {
+      if (this.disabled || this.readonly || this.editing) return;
+      this.editing = true;
+      try {
+        const res = await openIme({
+          text: String(this.value ?? ""),
+          placeholder: String(this.placeholder ?? ""),
+          maxLength: this.maxLength > 0 ? this.maxLength : undefined,
+          inputType: this.inputType,
+          keyboardMode: this.keyboardMode,
+        });
+        if (res.confirmed) {
+          this.$emit("input", res.text);
+          this.$emit("change", res.text);
+          this.$emit("submit", res.text);
+        } else {
+          this.$emit("cancel");
+        }
+      } finally {
+        this.editing = false;
+      }
+    },
+    handleClear(this: any, e: any) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      if (this.disabled || this.readonly) return;
+      this.$emit("input", "");
+      this.$emit("change", "");
+      this.$emit("clear");
+    },
+  },
+  style: {
+    wrap: {
+      width: "100%",
+      flexDirection: "column",
+      gap: "4spx",
+    },
+    label: {
+      fontSize: "12spx",
+      fontWeight: "600",
+    },
+    box: {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: "12spx",
+      paddingVertical: "8spx",
+      gap: "8spx",
+      borderWidth: "1px",
+    },
+    text: {
+      flex: 1,
+      fontSize: "15spx",
+    },
+    clearBtn: {
+      width: "28spx",
+      height: "28spx",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    const c = useMdColors();
+    const hasVal = String(this.value ?? "").length > 0;
+    const textColor = this.disabled
+      ? c.onDisabled
+      : hasVal
+      ? c.onSurface
+      : c.onSurfaceVariant;
+    const boxChildren: any[] = [];
+    if (this.leadingIcon) {
+      boxChildren.push(renderIconOrGlyph(h, this.leadingIcon, "18spx", "muted", textColor));
+    }
+    boxChildren.push(
+      h(
+        "text",
+        {
+          staticClass: ["text"],
+          style: {
+            color: textColor,
+            lines: this.multiline ? 3 : 1,
+            textOverflow: "ellipsis",
+          },
+        },
+        [hasVal ? String(this.value) : String(this.placeholder)]
+      )
+    );
+    if (this.clearable && hasVal && !this.readonly && !this.disabled) {
+      boxChildren.push(
+        h(
+          "div",
+          {
+            staticClass: ["clearBtn"],
+            style: { borderRadius: MdShape.full, backgroundColor: c.surfaceContainerHigh },
+            on: { click: (e: any) => this.handleClear(e) },
+          },
+          [renderIconOrGlyph(h, "md:close", "16spx", "muted", c.onSurfaceVariant)]
+        )
+      );
+    }
+
+    const rootChildren: any[] = [];
+    if (this.label) {
+      rootChildren.push(
+        h("text", { staticClass: ["label"], style: { color: c.onSurfaceVariant } }, [
+          String(this.label),
+        ])
+      );
+    }
+    rootChildren.push(
+      h(
+        "div",
+        {
+          staticClass: ["box"],
+          style: {
+            minHeight: this.multiline ? "64spx" : "44spx",
+            height: this.multiline ? "auto" : "44spx",
+            borderRadius: MdShape.medium,
+            backgroundColor: this.disabled ? c.disabledContainer : c.surfaceContainer,
+            borderColor: this.editing ? c.primary : c.outlineVariant,
+            opacity: this.disabled ? 0.6 : 1,
+          },
+          on: { click: () => this.triggerEdit() },
+        },
+        boxChildren
+      )
+    );
+    return h("div", { staticClass: ["wrap"] }, rootChildren);
+  },
+};
+
+/**
+ * Material 3 Strip Prompt Bar (`48spx` compact AI / command input bar with mic, scan & send/stop).
+ */
+export const MdPromptBar = {
+  name: "MdPromptBar",
+  props: {
+    value: { type: String, default: "" },
+    placeholder: { type: String, default: "输入指令或点击提问..." },
+    streaming: { type: Boolean, default: false },
+    showMic: { type: Boolean, default: true },
+    showScan: { type: Boolean, default: false },
+    disabled: { type: Boolean, default: false },
+    keyboardMode: { type: String, default: "pinyin26" },
+    autoSubmit: { type: Boolean, default: true },
+  },
+  methods: {
+    async openInput(this: any) {
+      if (this.disabled || this.streaming) return;
+      const res = await openIme({
+        text: String(this.value ?? ""),
+        placeholder: String(this.placeholder ?? ""),
+        keyboardMode: this.keyboardMode,
+      });
+      if (res.confirmed) {
+        this.$emit("input", res.text);
+        this.$emit("change", res.text);
+        if (this.autoSubmit && res.text.trim()) {
+          this.$emit("submit", res.text);
+        }
+      }
+    },
+    handleAction(this: any, e: any) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      if (this.disabled) return;
+      if (this.streaming) {
+        this.$emit("stop");
+        return;
+      }
+      const txt = String(this.value ?? "").trim();
+      if (txt) {
+        this.$emit("submit", txt);
+      } else {
+        this.openInput();
+      }
+    },
+  },
+  style: {
+    bar: {
+      width: "100%",
+      height: "48spx",
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: "8spx",
+      gap: "6spx",
+      borderWidth: "1px",
+    },
+    inputArea: {
+      flex: 1,
+      height: "36spx",
+      justifyContent: "center",
+      paddingHorizontal: "10spx",
+    },
+    inputText: {
+      fontSize: "15spx",
+      lines: 1,
+      textOverflow: "ellipsis",
+    },
+    iconBtn: {
+      width: "34spx",
+      height: "34spx",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    sendBtn: {
+      width: "36spx",
+      height: "36spx",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    const c = useMdColors();
+    const hasVal = String(this.value ?? "").trim().length > 0;
+    const children: any[] = [];
+
+    if (this.showMic) {
+      children.push(
+        h(
+          "div",
+          {
+            staticClass: ["iconBtn"],
+            style: { borderRadius: MdShape.full, backgroundColor: c.surfaceContainerHighest },
+            on: {
+              click: (e: any) => {
+                if (e?.stopPropagation) e.stopPropagation();
+                if (!this.disabled) this.$emit("mic");
+              },
+            },
+          },
+          [renderIconOrGlyph(h, "md:mic", "18spx", "light", c.onSurface)]
+        )
+      );
+    }
+
+    if (this.showScan) {
+      children.push(
+        h(
+          "div",
+          {
+            staticClass: ["iconBtn"],
+            style: { borderRadius: MdShape.full, backgroundColor: c.surfaceContainerHighest },
+            on: {
+              click: (e: any) => {
+                if (e?.stopPropagation) e.stopPropagation();
+                if (!this.disabled) this.$emit("scan");
+              },
+            },
+          },
+          [renderIconOrGlyph(h, "md:document-scanner", "18spx", "light", c.onSurface)]
+        )
+      );
+    }
+
+    children.push(
+      h(
+        "div",
+        {
+          staticClass: ["inputArea"],
+          on: { click: () => this.openInput() },
+        },
+        [
+          h(
+            "text",
+            {
+              staticClass: ["inputText"],
+              style: { color: hasVal ? c.onSurface : c.onSurfaceVariant },
+            },
+            [hasVal ? String(this.value) : String(this.placeholder)]
+          ),
+        ]
+      )
+    );
+
+    children.push(
+      h(
+        "div",
+        {
+          staticClass: ["sendBtn"],
+          style: {
+            borderRadius: MdShape.full,
+            backgroundColor: this.streaming ? c.errorContainer : c.primary,
+          },
+          on: { click: (e: any) => this.handleAction(e) },
+        },
+        [
+          renderIconOrGlyph(
+            h,
+            this.streaming ? "md:stop" : "md:send",
+            "18spx",
+            this.streaming ? "light" : "dark",
+            this.streaming ? c.onErrorContainer : c.onPrimary
+          ),
+        ]
+      )
+    );
+
+    return h(
+      "div",
+      {
+        staticClass: ["bar"],
+        style: {
+          borderRadius: MdShape.full,
+          backgroundColor: c.surfaceContainerHigh,
+          borderColor: c.outlineVariant,
+          opacity: this.disabled ? 0.55 : 1,
+        },
+      },
+      children
+    );
+  },
+};
+
+/**
+ * Material 3 Strip Code Viewer (scrollable source card with optional line numbers & copy action).
+ */
+export const MdCodeView = {
+  name: "MdCodeView",
+  props: {
+    code: { type: String, default: "" },
+    language: { type: String, default: "" },
+    filename: { type: String, default: "" },
+    showLineNumbers: { type: Boolean, default: true },
+    copyable: { type: Boolean, default: true },
+    maxHeight: { type: String, default: "152spx" },
+  },
+  data() {
+    return { copied: false };
+  },
+  methods: {
+    async handleCopy(this: any) {
+      await setClipboardText(String(this.code ?? ""));
+      this.copied = true;
+      this.$emit("copy", String(this.code ?? ""));
+      setTimeout(() => {
+        this.copied = false;
+      }, 1500);
+    },
+  },
+  style: {
+    card: {
+      width: "100%",
+      flexDirection: "column",
+      borderWidth: "1px",
+      overflow: "hidden",
+    },
+    header: {
+      width: "100%",
+      height: "30spx",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: "10spx",
+      borderBottomWidth: "1px",
+    },
+    title: {
+      fontSize: "12spx",
+      fontWeight: "600",
+    },
+    copyPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: "4spx",
+      paddingHorizontal: "8spx",
+      height: "22spx",
+    },
+    copyText: {
+      fontSize: "11spx",
+      fontWeight: "600",
+    },
+    scroller: {
+      width: "100%",
+      paddingHorizontal: "10spx",
+      paddingVertical: "8spx",
+      flexDirection: "column",
+    },
+    lineRow: {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: "8spx",
+      marginBottom: "2spx",
+    },
+    lineNo: {
+      width: "26spx",
+      fontSize: "12spx",
+      textAlign: "right",
+    },
+    lineCode: {
+      flex: 1,
+      fontSize: "12spx",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    const c = useMdColors();
+    const label = this.filename || this.language || "code";
+    const lines = String(this.code ?? "").split("\n");
+
+    const headerChildren: any[] = [
+      h("text", { staticClass: ["title"], style: { color: c.onSurfaceVariant } }, [label]),
+    ];
+    if (this.copyable) {
+      headerChildren.push(
+        h(
+          "div",
+          {
+            staticClass: ["copyPill"],
+            style: {
+              borderRadius: MdShape.small,
+              backgroundColor: this.copied ? c.primaryContainer : c.surfaceContainerHigh,
+            },
+            on: { click: () => this.handleCopy() },
+          },
+          [
+            renderIconOrGlyph(
+              h,
+              this.copied ? "md:check" : "md:content-copy",
+              "13spx",
+              "light",
+              this.copied ? c.onPrimaryContainer : c.onSurface
+            ),
+            h(
+              "text",
+              {
+                staticClass: ["copyText"],
+                style: { color: this.copied ? c.onPrimaryContainer : c.onSurface },
+              },
+              [this.copied ? "已复制" : "复制"]
+            ),
+          ]
+        )
+      );
+    }
+
+    const rowNodes = lines.map((ln, idx) => {
+      const cells: any[] = [];
+      if (this.showLineNumbers) {
+        cells.push(
+          h("text", { staticClass: ["lineNo"], style: { color: c.onSurfaceVariant } }, [
+            String(idx + 1),
+          ])
+        );
+      }
+      cells.push(
+        h("text", { staticClass: ["lineCode"], style: { color: c.onSurface } }, [ln || " "])
+      );
+      return h("div", { staticClass: ["lineRow"], key: `ln_${idx}` }, cells);
+    });
+
+    return h(
+      "div",
+      {
+        staticClass: ["card"],
+        style: {
+          borderRadius: MdShape.medium,
+          backgroundColor: c.surfaceContainerLowest,
+          borderColor: c.outlineVariant,
+        },
+      },
+      [
+        h(
+          "div",
+          {
+            staticClass: ["header"],
+            style: {
+              backgroundColor: c.surfaceContainer,
+              borderColor: c.outlineVariant,
+            },
+          },
+          headerChildren
+        ),
+        h(
+          "scroller",
+          {
+            staticClass: ["scroller"],
+            style: { maxHeight: this.maxHeight },
+            attrs: { scrollDirection: "vertical" },
+          },
+          rowNodes
+        ),
+      ]
+    );
+  },
+};
+
+/**
+ * Material 3 Strip Modal Dialog (`<= 210spx` height so R3 640×172 & 240p strips never clip).
+ */
+export const MdDialog = {
+  name: "MdDialog",
+  props: {
+    visible: { type: Boolean, default: false },
+    title: { type: String, default: "" },
+    message: { type: String, default: "" },
+    confirmText: { type: String, default: "确定" },
+    cancelText: { type: String, default: "取消" },
+    showCancel: { type: Boolean, default: true },
+    destructive: { type: Boolean, default: false },
+    dismissOnBackdrop: { type: Boolean, default: true },
+  },
+  style: {
+    backdrop: {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      right: "0",
+      bottom: "0",
+      zIndex: 90,
+      backgroundColor: "rgba(0,0,0,0.72)",
+      justifyContent: "center",
+      alignItems: "center",
+      paddingHorizontal: "16spx",
+      paddingVertical: "12spx",
+    },
+    panel: {
+      width: "460spx",
+      maxWidth: "92%",
+      maxHeight: "210spx",
+      flexDirection: "column",
+      justifyContent: "space-between",
+      paddingHorizontal: "16spx",
+      paddingVertical: "14spx",
+      borderWidth: "1px",
+      gap: "10spx",
+    },
+    title: {
+      fontSize: "18spx",
+      fontWeight: "bold",
+    },
+    bodyText: {
+      fontSize: "14spx",
+      lines: 3,
+      textOverflow: "ellipsis",
+    },
+    actions: {
+      width: "100%",
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      alignItems: "center",
+      gap: "10spx",
+    },
+    btn: {
+      height: "36spx",
+      paddingHorizontal: "16spx",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    btnLabel: {
+      fontSize: "14spx",
+      fontWeight: "600",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    if (!this.visible) return null;
+    const c = useMdColors();
+    const contentNodes: any[] = [];
+    if (this.title) {
+      contentNodes.push(
+        h("text", { staticClass: ["title"], style: { color: c.onSurface } }, [String(this.title)])
+      );
+    }
+    const slotNodes = resolveSlotNodes(this, "default");
+    if (slotNodes.length > 0) {
+      contentNodes.push(...slotNodes);
+    } else if (this.message) {
+      contentNodes.push(
+        h("text", { staticClass: ["bodyText"], style: { color: c.onSurfaceVariant } }, [
+          String(this.message),
+        ])
+      );
+    }
+
+    const actionBtns: any[] = [];
+    if (this.showCancel) {
+      actionBtns.push(
+        h(
+          "div",
+          {
+            staticClass: ["btn"],
+            style: { borderRadius: MdShape.full, backgroundColor: c.surfaceContainerHighest },
+            on: {
+              click: (e: any) => {
+                if (e?.stopPropagation) e.stopPropagation();
+                this.$emit("cancel");
+                this.$emit("close");
+              },
+            },
+          },
+          [
+            h("text", { staticClass: ["btnLabel"], style: { color: c.onSurface } }, [
+              String(this.cancelText),
+            ]),
+          ]
+        )
+      );
+    }
+    actionBtns.push(
+      h(
+        "div",
+        {
+          staticClass: ["btn"],
+          style: {
+            borderRadius: MdShape.full,
+            backgroundColor: this.destructive ? c.error : c.primary,
+          },
+          on: {
+            click: (e: any) => {
+              if (e?.stopPropagation) e.stopPropagation();
+              this.$emit("confirm");
+            },
+          },
+        },
+        [
+          h(
+            "text",
+            {
+              staticClass: ["btnLabel"],
+              style: { color: this.destructive ? c.onError : c.onPrimary },
+            },
+            [String(this.confirmText)]
+          ),
+        ]
+      )
+    );
+
+    return h(
+      "div",
+      {
+        staticClass: ["backdrop"],
+        on: {
+          click: () => {
+            if (this.dismissOnBackdrop) {
+              this.$emit("cancel");
+              this.$emit("close");
+            }
+          },
+        },
+      },
+      [
+        h(
+          "div",
+          {
+            staticClass: ["panel"],
+            style: {
+              borderRadius: MdShape.large,
+              backgroundColor: c.surfaceContainerHigh,
+              borderColor: c.outlineVariant,
+            },
+            on: {
+              click: (e: any) => {
+                if (e?.stopPropagation) e.stopPropagation();
+              },
+            },
+          },
+          [...contentNodes, h("div", { staticClass: ["actions"] }, actionBtns)]
+        ),
+      ]
+    );
+  },
+};
+
+/**
+ * Material 3 Badge (compact numeric counter pill or dot).
+ */
+export const MdBadge = {
+  name: "MdBadge",
+  props: {
+    label: { type: [String, Number], default: "" },
+    count: { type: Number, default: -1 },
+    max: { type: Number, default: 99 },
+    dot: { type: Boolean, default: false },
+    tone: { type: String, default: "error" }, // "primary" | "secondary" | "error" | "tonal"
+  },
+  style: {
+    dot: {
+      width: "8spx",
+      height: "8spx",
+    },
+    pill: {
+      height: "20spx",
+      minWidth: "20spx",
+      paddingHorizontal: "7spx",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    text: {
+      fontSize: "11spx",
+      fontWeight: "bold",
+      textAlign: "center",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    const c = useMdColors();
+    const bg =
+      this.tone === "primary"
+        ? c.primary
+        : this.tone === "secondary"
+        ? c.secondaryContainer
+        : this.tone === "tonal"
+        ? c.surfaceContainerHighest
+        : c.error;
+    const fg =
+      this.tone === "primary"
+        ? c.onPrimary
+        : this.tone === "secondary"
+        ? c.onSecondaryContainer
+        : this.tone === "tonal"
+        ? c.onSurface
+        : c.onError;
+
+    if (this.dot) {
+      return h("div", {
+        staticClass: ["dot"],
+        style: { borderRadius: MdShape.full, backgroundColor: bg },
+      });
+    }
+
+    let text = String(this.label ?? "");
+    if (this.count >= 0) {
+      text = this.count > this.max ? `${this.max}+` : String(this.count);
+    }
+    return h(
+      "div",
+      {
+        staticClass: ["pill"],
+        style: { borderRadius: MdShape.full, backgroundColor: bg },
+      },
+      [h("text", { staticClass: ["text"], style: { color: fg } }, [text])]
+    );
+  },
+};
+
+/**
+ * Material 3 Empty / Error State (centered compact strip state with icon & optional CTA).
+ */
+export const MdEmptyState = {
+  name: "MdEmptyState",
+  props: {
+    icon: { type: String, default: "md:inbox" },
+    title: { type: String, default: "暂无内容" },
+    subtitle: { type: String, default: "" },
+    actionText: { type: String, default: "" },
+    compact: { type: Boolean, default: false },
+  },
+  style: {
+    root: {
+      width: "100%",
+      flex: 1,
+      flexDirection: "column",
+      justifyContent: "center",
+      alignItems: "center",
+      paddingHorizontal: "16spx",
+      paddingVertical: "10spx",
+      gap: "6spx",
+    },
+    title: {
+      fontSize: "16spx",
+      fontWeight: "bold",
+      textAlign: "center",
+    },
+    subtitle: {
+      fontSize: "13spx",
+      textAlign: "center",
+      lines: 2,
+      textOverflow: "ellipsis",
+    },
+    btn: {
+      height: "34spx",
+      paddingHorizontal: "14spx",
+      justifyContent: "center",
+      alignItems: "center",
+      marginTop: "4spx",
+    },
+    btnText: {
+      fontSize: "13spx",
+      fontWeight: "600",
+    },
+  },
+  render(this: any, h: CreateElementFn) {
+    const c = useMdColors();
+    const children: any[] = [];
+    if (this.icon) {
+      children.push(
+        renderIconOrGlyph(
+          h,
+          String(this.icon),
+          this.compact ? "24spx" : "32spx",
+          "muted",
+          c.onSurfaceVariant
+        )
+      );
+    }
+    if (this.title) {
+      children.push(
+        h("text", { staticClass: ["title"], style: { color: c.onSurface } }, [String(this.title)])
+      );
+    }
+    if (this.subtitle) {
+      children.push(
+        h("text", { staticClass: ["subtitle"], style: { color: c.onSurfaceVariant } }, [
+          String(this.subtitle),
+        ])
+      );
+    }
+    if (this.actionText) {
+      children.push(
+        h(
+          "div",
+          {
+            staticClass: ["btn"],
+            style: { borderRadius: MdShape.full, backgroundColor: c.secondaryContainer },
+            on: { click: () => this.$emit("action") },
+          },
+          [
+            h("text", { staticClass: ["btnText"], style: { color: c.onSecondaryContainer } }, [
+              String(this.actionText),
+            ]),
+          ]
+        )
+      );
+    }
+    return h("div", { staticClass: ["root"] }, children);
   },
 };
 
