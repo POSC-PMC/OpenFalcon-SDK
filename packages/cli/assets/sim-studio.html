@@ -85,7 +85,7 @@
     }
     #of-viewport .of-scroller::-webkit-scrollbar { display: none; }
     #of-viewport .of-scroller-h { flex-direction: row; overflow-x: auto; overflow-y: hidden; cursor: grab; }
-    #of-viewport .of-scroller-v { flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+    #of-viewport .of-scroller-v { flex-direction: column; overflow-y: auto; overflow-x: hidden; cursor: grab; }
     #of-viewport .of-image { display: block; flex-shrink: 0; border: 0 solid transparent; pointer-events: none; }
     #of-viewport .of-video { display: block; flex-shrink: 0; background: #000; border: 0 solid transparent; }
     .media-bar {
@@ -241,24 +241,112 @@
           BOOT.manifest.appName + " (" + BOOT.manifest.appid + ") · " + p.deviceModel + " · 1spx = " + spxPx.toFixed(3) + "px";
       }
 
-      // Mouse drag horizontal scrolling on .of-scroller-h
-      var dragEl = null, dragStartX = 0, dragScrollLeft = 0, dragged = false;
+      // Mouse drag scrolling on .of-scroller-h and .of-scroller-v
+      var dragEl = null, dragHoriz = true, dragStartX = 0, dragStartY = 0, dragScrollLeft = 0, dragScrollTop = 0, dragged = false;
       var vpEl = document.getElementById("of-viewport");
       vpEl.addEventListener("mousedown", function (e) {
-        var sc = e.target && e.target.closest ? e.target.closest(".of-scroller-h") : null;
+        var sc = e.target && e.target.closest ? e.target.closest(".of-scroller-h, .of-scroller-v") : null;
         if (!sc) return;
-        dragEl = sc; dragStartX = e.clientX; dragScrollLeft = sc.scrollLeft; dragged = false;
+        dragEl = sc;
+        dragHoriz = sc.classList.contains("of-scroller-h");
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        dragScrollLeft = sc.scrollLeft;
+        dragScrollTop = sc.scrollTop;
+        dragged = false;
       });
       window.addEventListener("mousemove", function (e) {
         if (!dragEl) return;
-        var dx = e.clientX - dragStartX;
-        if (Math.abs(dx) > 5) dragged = true;
-        if (dragged) dragEl.scrollLeft = dragScrollLeft - dx;
+        var flipSign = document.getElementById("bezel").classList.contains("flipped") ? -1 : 1;
+        var dx = (e.clientX - dragStartX) * flipSign;
+        var dy = (e.clientY - dragStartY) * flipSign;
+        if (dragHoriz) {
+          if (Math.abs(dx) > 5) dragged = true;
+          if (dragged) dragEl.scrollLeft = dragScrollLeft - dx;
+        } else {
+          if (Math.abs(dy) > 5) dragged = true;
+          if (dragged) dragEl.scrollTop = dragScrollTop - dy;
+        }
       });
       window.addEventListener("mouseup", function () { dragEl = null; });
       vpEl.addEventListener("click", function (e) {
         if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; }
       }, true);
+
+      // Game canvas multi-touch & keyboard buttonEvent bridge
+      var activeCanvasTouch = null;
+      var pinnedFinger2 = null;
+      function makeSimTouchPoint(canvasEl, clientX, clientY, identifier) {
+        var r = canvasEl.getBoundingClientRect();
+        var scaleX = r.width > 0 ? (canvasEl.width || r.width) / r.width : 1;
+        var scaleY = r.height > 0 ? (canvasEl.height || r.height) / r.height : 1;
+        var lx = (clientX - r.left) * scaleX;
+        var ly = (clientY - r.top) * scaleY;
+        return { identifier: identifier, clientX: lx, clientY: ly, pageX: lx, pageY: ly, screenX: lx, screenY: ly };
+      }
+      function dispatchCanvasTouch(canvasEl, type, changedPt) {
+        var touches = [];
+        if (activeCanvasTouch && (type !== "touchend" || changedPt.identifier !== 0)) touches.push(activeCanvasTouch);
+        if (pinnedFinger2 && (type !== "touchend" || changedPt.identifier !== 1)) touches.push(pinnedFinger2);
+        var ev = new CustomEvent(type, { bubbles: true, cancelable: true });
+        ev.touches = touches;
+        ev.targetTouches = touches;
+        ev.changedTouches = [changedPt];
+        ev.clientX = changedPt.clientX;
+        ev.clientY = changedPt.clientY;
+        ev.identifier = changedPt.identifier;
+        canvasEl.dispatchEvent(ev);
+      }
+      vpEl.addEventListener("mousedown", function (e) {
+        var c = e.target && e.target.tagName === "CANVAS" ? e.target : null;
+        if (!c) return;
+        if (e.altKey) {
+          if (pinnedFinger2) {
+            var rel2 = pinnedFinger2;
+            pinnedFinger2 = null;
+            dispatchCanvasTouch(c, "touchend", rel2);
+          } else {
+            pinnedFinger2 = makeSimTouchPoint(c, e.clientX, e.clientY, 1);
+            dispatchCanvasTouch(c, "touchstart", pinnedFinger2);
+          }
+          return;
+        }
+        activeCanvasTouch = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        activeCanvasTouch._canvas = c;
+        dispatchCanvasTouch(c, "touchstart", activeCanvasTouch);
+      });
+      window.addEventListener("mousemove", function (e) {
+        if (!activeCanvasTouch || !activeCanvasTouch._canvas) return;
+        var c = activeCanvasTouch._canvas;
+        var pt = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        pt._canvas = c;
+        activeCanvasTouch = pt;
+        dispatchCanvasTouch(c, "touchmove", pt);
+      });
+      window.addEventListener("mouseup", function (e) {
+        if (!activeCanvasTouch || !activeCanvasTouch._canvas) return;
+        var c = activeCanvasTouch._canvas;
+        var pt = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        activeCanvasTouch = null;
+        dispatchCanvasTouch(c, "touchend", pt);
+      });
+      var SIM_KEY_CODES = {
+        ArrowLeft: "LEFT", KeyA: "LEFT", ArrowRight: "RIGHT", KeyD: "RIGHT",
+        ArrowUp: "UP", KeyW: "UP", ArrowDown: "DOWN", KeyS: "DOWN",
+        Space: "PEN_TIP", KeyJ: "PEN_TIP", KeyK: "PEN_BTN", Enter: "PEN_BTN", Escape: "BACK"
+      };
+      function forwardSimKey(e, down) {
+        var ae = document.activeElement;
+        if (ae && (ae.id === "ime-input" || ae.id === "inp-scan")) return;
+        if (down && e.repeat) return;
+        var mapped = SIM_KEY_CODES[e.code] || SIM_KEY_CODES[e.key];
+        if (!mapped) return;
+        if (window.$falcon && typeof window.$falcon.trigger === "function") {
+          window.$falcon.trigger("buttonEvent", { key: mapped, action: down ? 1 : 0 });
+        }
+      }
+      window.addEventListener("keydown", function (e) { forwardSimKey(e, true); });
+      window.addEventListener("keyup", function (e) { forwardSimKey(e, false); });
 
       var consoleList = document.getElementById("console-list");
       var logCountEl = document.getElementById("log-count");

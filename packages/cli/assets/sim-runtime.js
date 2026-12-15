@@ -9,11 +9,13 @@
     appId: "org.openpen.app",
     designHeight: 240,
     keepScreenOn: false,
+    immersiveMode: false,
     verboseLogs: true,
     gripHand: "right",
     logs: [],
     errors: [],
     listeners: Object.create(null),
+    falconListeners: Object.create(null),
     broadcastListeners: Object.create(null),
     intentListeners: [],
     pendingIntent: null,
@@ -813,14 +815,15 @@
         return { rows: [], changes: 0, lastInsertRowid: lastRowId };
       }
 
-      var mIns = /^INSERT\s+(?:OR\s+REPLACE\s+)?INTO\s+[`"']?([a-zA-Z0-9_]+)[`"']?\s*(?:\(([^)]+)\))?\s*VALUES\s*\(([\s\S]+)\)$/i.exec(sql);
+      var mIns = /^INSERT\s+(OR\s+REPLACE\s+)?INTO\s+[`"']?([a-zA-Z0-9_]+)[`"']?\s*(?:\(([^)]+)\))?\s*VALUES\s*\(([\s\S]+)\)$/i.exec(sql);
       if (mIns) {
-        var tbl = state.tables[mIns[1]];
-        if (!tbl) throw new Error("no such table: " + mIns[1]);
-        var colList = mIns[2]
-          ? mIns[2].split(",").map(function (c) { return c.trim().replace(/[`"']/g, ""); })
+        var isReplace = Boolean(mIns[1]);
+        var tbl = state.tables[mIns[2]];
+        if (!tbl) throw new Error("no such table: " + mIns[2]);
+        var colList = mIns[3]
+          ? mIns[3].split(",").map(function (c) { return c.trim().replace(/[`"']/g, ""); })
           : tbl.cols.map(function (c) { return c.name; });
-        var vals = splitSqlTopLevel(mIns[3]).map(resolveToken);
+        var vals = splitSqlTopLevel(mIns[4]).map(resolveToken);
         var row = {};
         tbl.cols.forEach(function (c) { row[c.name] = null; });
         colList.forEach(function (cName, idx) { row[cName] = vals[idx] !== undefined ? vals[idx] : null; });
@@ -831,21 +834,37 @@
         } else {
           lastRowId = tbl.nextId++;
         }
-        tbl.rows.push(row);
+        if (isReplace && pkCol && row[pkCol.name] !== null && row[pkCol.name] !== undefined) {
+          var existingIdx = tbl.rows.findIndex(function (r) { return r[pkCol.name] === row[pkCol.name]; });
+          if (existingIdx >= 0) {
+            tbl.rows[existingIdx] = row;
+          } else {
+            tbl.rows.push(row);
+          }
+        } else {
+          tbl.rows.push(row);
+        }
         lastChanges = 1;
         persist();
         return { rows: [], changes: 1, lastInsertRowid: lastRowId };
       }
 
-      function matchWhere(whereExpr, row) {
-        if (!whereExpr) return true;
+      function compileWhere(whereExpr) {
+        if (!whereExpr) return [];
+        var conds = [];
         var parts = whereExpr.split(/\s+AND\s+/i);
         for (var i = 0; i < parts.length; i++) {
           var mEq = /^\s*[`"']?([a-zA-Z0-9_]+)[`"']?\s*=\s*(.+)\s*$/.exec(parts[i]);
           if (mEq) {
-            var expected = resolveToken(mEq[2]);
-            if (row[mEq[1]] != expected) return false;
+            conds.push({ col: mEq[1], expected: resolveToken(mEq[2]) });
           }
+        }
+        return conds;
+      }
+
+      function matchCompiledWhere(conds, row) {
+        for (var i = 0; i < conds.length; i++) {
+          if (row[conds[i].col] != conds[i].expected) return false;
         }
         return true;
       }
@@ -854,7 +873,8 @@
       if (mSel) {
         var tbl = state.tables[mSel[2]];
         if (!tbl) throw new Error("no such table: " + mSel[2]);
-        var filtered = tbl.rows.filter(function (r) { return matchWhere(mSel[3], r); });
+        var selConds = compileWhere(mSel[3]);
+        var filtered = tbl.rows.filter(function (r) { return matchCompiledWhere(selConds, r); });
         if (mSel[4]) {
           var ord = mSel[4].trim().split(/\s+/);
           var okKey = ord[0].replace(/[`"']/g, "");
@@ -884,7 +904,8 @@
         var tbl = state.tables[mDel[1]];
         if (!tbl) throw new Error("no such table: " + mDel[1]);
         var before = tbl.rows.length;
-        tbl.rows = mDel[2] ? tbl.rows.filter(function (r) { return !matchWhere(mDel[2], r); }) : [];
+        var delConds = compileWhere(mDel[2]);
+        tbl.rows = mDel[2] ? tbl.rows.filter(function (r) { return !matchCompiledWhere(delConds, r); }) : [];
         lastChanges = before - tbl.rows.length;
         persist();
         return { rows: [], changes: lastChanges, lastInsertRowid: lastRowId };
@@ -898,9 +919,10 @@
           var eq = a.indexOf("=");
           return { k: a.slice(0, eq).trim().replace(/[`"']/g, ""), val: resolveToken(a.slice(eq + 1)) };
         });
+        var updConds = compileWhere(mUpd[3]);
         var cnt = 0;
         tbl.rows.forEach(function (r) {
-          if (matchWhere(mUpd[3], r)) {
+          if (matchCompiledWhere(updConds, r)) {
             assigns.forEach(function (a) { r[a.k] = a.val; });
             cnt++;
           }
@@ -1106,11 +1128,13 @@
     var caps = [
       "openfalcon", "spx", "virtual_fs", "fs", "sqlite", "zip", "zip.pack",
       "crypto", "crypto.sha256", "crypto.hmac", "http", "http.stream", "http.download",
-      "kv", "canvas.2d", "grip.flip180", "clipboard", "wakelock", "dev.inspector",
+      "kv", "canvas.2d", "canvas.framebuffer", "input.multitouch", "audio.sfx", "game.immersive",
+      "grip.flip180", "clipboard", "wakelock", "dev.inspector", "dev.shell",
       "broadcast", "ime.prompt", "intent", "storage.public", "ai.aid", "soundPlayer", "media.session", "video",
     ];
     if (preset.supportsLeftHandMode) caps.push("hand.left");
     if (preset.maxIdleBackgroundApps > 0) caps.push("background.multiTask");
+    if (preset.tier === "pro") caps.push("runtime.native_game.v1");
     caps.push("display.32bpp");
     return caps;
   }
@@ -1279,6 +1303,84 @@
       var b64 = dataUrl.split(",")[1] || "";
       fsMod.writeFileSync(outUri, base64ToBytes(b64));
       return { ok: true, path: outUri, uri: outUri };
+    },
+    classifyShellRisk: function (command) {
+      var cmd = String(command || "");
+      if (/\b(?:of=\/dev\/(?:mmcblk|mtd)|flashcp|nandwrite|mtd_debug|mkfs|fdisk\s|parted\s)/i.test(cmd) ||
+          /\brm\s+(?:[^\n]*\s)?(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--no-preserve-root)[^\n]*\s+\/(?:\s|$)/i.test(cmd) ||
+          /(?:pkill|killall|kill\s)[^\n]*(?:adbd|sshd|remote_debug)|rm\s[^\n]*\.adb_auth_verified/i.test(cmd)) {
+        return {
+          hazardous: true,
+          lethal: true,
+          category: /adbd|sshd/i.test(cmd) ? "adb_kill" : "boot_or_sys_mutation",
+          target: cmd.slice(0, 120),
+          reason: "Direct flash/partition mutation or recovery daemon termination risks permanent device bricking",
+        };
+      }
+      if (/(?:evtest[^\n]*--grab|pkill|killall|insmod\s|rmmod\s|mount\s[^\n]*remount,rw|\/oem\/|\/etc\/|\/usr\/|\/boot\/)/i.test(cmd)) {
+        return {
+          hazardous: true,
+          lethal: false,
+          category: /(?:pkill|killall)/i.test(cmd) ? "runtime_kill" : "boot_or_sys_mutation",
+          target: cmd.slice(0, 120),
+          reason: "Modifying protected system files or core daemons risks black screen or boot failure",
+        };
+      }
+      return { hazardous: false, lethal: false, category: "", target: "", reason: "" };
+    },
+    abortShell: function () { return true; },
+    execShell: function (arg) {
+      var cmd = typeof arg === "string" ? arg : String((arg && arg.command) || "");
+      var perms = (SIM.manifest && SIM.manifest.openfalcon && SIM.manifest.openfalcon.permissions) || [];
+      if (perms.indexOf("dev.shell") < 0) {
+        var denied = Promise.resolve({
+          ok: false, blocked: true, lethal: false, exitCode: 126, stdout: "",
+          stderr: "permission denied: requires dev.shell", category: "shell_permission",
+          guardrailReason: "Missing manifest permission: dev.shell", durationMs: 0,
+        });
+        denied.reqId = "sim_sh_denied";
+        return denied;
+      }
+      var risk = openfalconMod.classifyShellRisk(cmd);
+      if (risk.hazardous) {
+        var blocked = Promise.resolve({
+          ok: false, blocked: true, lethal: Boolean(risk.lethal), exitCode: 126, stdout: "",
+          stderr: (risk.lethal ? "[OpenFalcon BrickGuard] Blocked lethal command: " : "[OpenFalcon Guardrail] Blocked: ") + risk.reason,
+          category: risk.category, guardrailReason: risk.reason, durationMs: 1,
+        });
+        blocked.reqId = "sim_sh_blocked";
+        return blocked;
+      }
+      var pPreset = SIM.preset || { shortModel: "P5", ramMB: 1024, platformId: "youdao-p5" };
+      var arch = pPreset.shortModel === "R3" ? "armv7l GNU/Linux (uClibc-ng)" : "aarch64 GNU/Linux";
+      var low = cmd.trim().toLowerCase();
+      var out = "";
+      if (low.indexOf("uname") >= 0) {
+        out = "Linux youdao-" + String(pPreset.shortModel || "p5").toLowerCase() + " 4.19.161 #1 SMP PREEMPT " + arch + "\n";
+      } else if (low.indexOf("free") >= 0) {
+        var total = Number(pPreset.ramMB || 1024);
+        var used = Math.round(total * 0.38);
+        out = "              total        used        free      shared  buff/cache   available\n" +
+              "Mem:          " + total + "         " + used + "         " + (total - used - 120) + "          12         120         " + (total - used) + "\n";
+      } else if (low.indexOf("df") >= 0) {
+        out = "Filesystem      Size  Used Avail Use% Mounted on\n" +
+              "/dev/root       2.0G  1.4G  600M  70% /\n" +
+              "/dev/mmcblk0p8   15G  2.1G   12.9G 14% /userdisk\n";
+      } else if (low.indexOf("uptime") >= 0) {
+        out = " 20:15:00 up 2:14,  load average: 0.32, 0.28, 0.21\n";
+      } else if (low.indexOf("ps") >= 0) {
+        out = "  PID USER     COMMAND\n    1 root     /sbin/init\n  412 root     /usr/bin/miniapp --platform openfalcon\n  438 root     /usr/bin/adbd\n  512 root     /userdisk/openfalcon/of-agent\n";
+      } else if (low.indexOf("ip ") >= 0 || low.indexOf("ifconfig") >= 0) {
+        out = "wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> inet 192.168.1.48/24\n";
+      } else {
+        out = "[Web-Sim Shell] executed: " + cmd + "\n";
+      }
+      var res = Promise.resolve({
+        ok: true, blocked: false, lethal: false, exitCode: 0, stdout: out, stderr: "",
+        truncated: false, timedOut: false, aborted: false, durationMs: 8,
+      });
+      res.reqId = "sim_sh_" + Date.now();
+      return res;
     },
     getSystemSnapshot: function () {
       return {
@@ -1540,7 +1642,119 @@
     clearIntentDefaults: function () { SIM.intentDefaults = Object.create(null); return true; },
     isIntentChooserActive: function () { return false; },
     cancelIntentChooser: function () { return false; },
+    setImmersiveMode: function (on) {
+      SIM.immersiveMode = Boolean(on);
+      emitSimEvent("immersive", SIM.immersiveMode);
+      return true;
+    },
+    isImmersiveMode: function () {
+      return Boolean(SIM.immersiveMode);
+    },
+    sfxLoad: function (uri) { return sfxSimMod.load(uri); },
+    sfxUnload: function (id) { return sfxSimMod.unload(id); },
+    sfxPlay: function (id, opts) { return sfxSimMod.play(id, opts); },
+    sfxStop: function (voiceId) { return sfxSimMod.stop(voiceId); },
+    sfxTone: function (opts) { return sfxSimMod.tone(opts); },
   };
+
+  var sfxSimMod = (function () {
+    var nextId = 1;
+    var nextVoice = 1;
+    var loaded = Object.create(null);
+    var activeVoices = Object.create(null);
+    var audioCtx = null;
+    function getCtx() {
+      if (!audioCtx) {
+        var Ctor = g.AudioContext || g.webkitAudioContext;
+        if (Ctor) audioCtx = new Ctor();
+      }
+      if (audioCtx && audioCtx.state === "suspended" && audioCtx.resume) {
+        audioCtx.resume().catch(function () {});
+      }
+      return audioCtx;
+    }
+    return {
+      load: function (uri) {
+        var id = nextId++;
+        loaded[id] = resolveVirtualMediaUrl(uri);
+        return id;
+      },
+      unload: function (id) {
+        if (!loaded[id]) return false;
+        delete loaded[id];
+        return true;
+      },
+      play: function (id, opts) {
+        var url = loaded[id];
+        if (!url) return -1;
+        var o = opts || {};
+        var vId = nextVoice++;
+        try {
+          var a = new g.Audio(url);
+          a.volume = Math.max(0, Math.min(1, typeof o.volume === "number" ? o.volume : 1));
+          a.playbackRate = Math.max(0.25, Math.min(4, typeof o.rate === "number" ? o.rate : 1));
+          a.loop = Boolean(o.loop);
+          activeVoices[vId] = { stop: function () { try { a.pause(); } catch (_) {} } };
+          a.onended = function () { delete activeVoices[vId]; };
+          a.play().catch(function () {});
+        } catch (_) {}
+        return vId;
+      },
+      stop: function (voiceId) {
+        if (voiceId === undefined || voiceId === null || voiceId < 0) {
+          Object.keys(activeVoices).forEach(function (k) {
+            try { activeVoices[k].stop(); } catch (_) {}
+            delete activeVoices[k];
+          });
+          return true;
+        }
+        var v = activeVoices[voiceId];
+        if (!v) return false;
+        try { v.stop(); } catch (_) {}
+        delete activeVoices[voiceId];
+        return true;
+      },
+      tone: function (opts) {
+        var o = opts || {};
+        var freq = Math.max(20, Number(o.freqHz) || 440);
+        var slideTo = Number(o.slideToHz) || 0;
+        var durSec = Math.max(0.015, Math.min(3.0, (Number(o.durationMs) || 120) / 1000));
+        var vol = Math.max(0.01, Math.min(1.0, Number(o.volume) || 0.35));
+        var wave = String(o.wave || "square");
+        var vId = nextVoice++;
+        var ctx = getCtx();
+        if (!ctx) return vId;
+        var now = ctx.currentTime;
+        var gain = ctx.createGain();
+        gain.gain.setValueAtTime(vol * 0.4, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+        gain.connect(ctx.destination);
+        var node = null;
+        if (wave === "noise") {
+          var len = Math.max(1, Math.floor(ctx.sampleRate * durSec));
+          var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+          var ch = buf.getChannelData(0);
+          for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+          node = ctx.createBufferSource();
+          node.buffer = buf;
+          node.connect(gain);
+        } else {
+          node = ctx.createOscillator();
+          node.type = (wave === "triangle" || wave === "sawtooth" || wave === "sine") ? wave : "square";
+          node.frequency.setValueAtTime(freq, now);
+          if (slideTo > 0) {
+            node.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), now + durSec);
+          }
+          node.connect(gain);
+        }
+        activeVoices[vId] = { stop: function () { try { node.stop(); } catch (_) {} } };
+        node.onended = function () { delete activeVoices[vId]; };
+        node.start(now);
+        node.stop(now + durSec + 0.01);
+        return vId;
+      },
+    };
+  })();
 
   function updateImplicitMediaSession(playing, paused, titleHint, posMs, durMs, rate) {
     var ms = SIM.mediaSession;
@@ -2100,6 +2314,22 @@
     SIM.manifest = config.manifest || {};
     SIM.appId = SIM.manifest.appid || "org.openpen.app";
     SIM.designHeight = (SIM.manifest.openfalcon && SIM.manifest.openfalcon.designHeight) || 240;
+    SIM.immersiveMode = Boolean(SIM.manifest.openfalcon && SIM.manifest.openfalcon.immersive);
+    SIM.falconListeners = Object.create(null);
+
+    if (g.CanvasRenderingContext2D && !g.CanvasRenderingContext2D.prototype.__ofPatched) {
+      g.CanvasRenderingContext2D.prototype.__ofPatched = true;
+      g.CanvasRenderingContext2D.prototype.putRgbaBuffer = function (dataOrBuf, width, height, dx, dy) {
+        if (!dataOrBuf) return;
+        var w = Math.max(1, Math.floor(Number(width) || 1));
+        var h = Math.max(1, Math.floor(Number(height) || 1));
+        var bytes = dataOrBuf instanceof ArrayBuffer ? new Uint8Array(dataOrBuf) : dataOrBuf;
+        var imgData = this.createImageData(w, h);
+        var copyLen = Math.min(imgData.data.length, bytes.length);
+        imgData.data.set(bytes.subarray(0, copyLen));
+        this.putImageData(imgData, Number(dx) || 0, Number(dy) || 0);
+      };
+    }
 
     var Vue = g.Vue;
     configureVueRuntime(Vue);
@@ -2116,6 +2346,21 @@
       jsapi: NATIVE_MODULES,
       App: function () {},
       $appid: SIM.appId,
+      on: function (ev, fn) {
+        if (typeof fn !== "function") return;
+        (SIM.falconListeners[ev] = SIM.falconListeners[ev] || []).push(fn);
+      },
+      off: function (ev, fn) {
+        if (!SIM.falconListeners[ev]) return;
+        SIM.falconListeners[ev] = SIM.falconListeners[ev].filter(function (f) { return f !== fn; });
+      },
+      trigger: function (ev, payload) {
+        var list = SIM.falconListeners[ev];
+        if (!list) return;
+        list.slice().forEach(function (fn) {
+          try { fn(payload); } catch (_) {}
+        });
+      },
       toast: function (opts) {
         var msg = typeof opts === "string" ? opts : (opts && opts.message) || "";
         emitSimEvent("toast", msg);

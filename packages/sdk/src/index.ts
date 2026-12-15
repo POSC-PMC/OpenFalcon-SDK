@@ -18,4 +18,5 @@ export * from "./clipboard.js";
 export * from "./events.js";
 export * from "./intent.js";
 export * from "./dev.js";
+export * from "./game.js";
 export { getNativeModule } from "./native.js";

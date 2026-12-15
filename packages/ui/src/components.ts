@@ -158,8 +158,19 @@ export const MdNavRail = {
       justifyContent: "center",
       rowGap: "6spx",
     },
+    itemsScroller: {
+      flex: 1,
+      width: "100%",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "flex-start",
+      paddingTop: "2spx",
+      paddingBottom: "8spx",
+      rowGap: "6spx",
+    },
     destItem: {
       width: "62spx",
+      flexShrink: 0,
       alignItems: "center",
       justifyContent: "center",
       rowGap: "2spx",
@@ -185,6 +196,7 @@ export const MdNavRail = {
     backFab: {
       width: "40spx",
       height: "28spx",
+      flexShrink: 0,
       borderRadius: MdShape.medium,
       alignItems: "center",
       justifyContent: "center",
@@ -193,7 +205,9 @@ export const MdNavRail = {
   },
   render(this: any, h: CreateElementFn) {
     const c = useMdColors();
-    const navNodes = (this.items as MdNavItem[]).map((item) => {
+    const navList = (this.items as MdNavItem[]) || [];
+    const needsScroll = navList.length > (this.showBack ? 3 : 4);
+    const navNodes = navList.map((item) => {
       const selected = item.key === this.activeKey;
       return h(
         "div",
@@ -252,7 +266,20 @@ export const MdNavRail = {
         )
       );
     }
-    children.push(h("div", { staticClass: ["itemsWrap"] }, navNodes));
+    if (needsScroll) {
+      children.push(
+        h(
+          "scroller",
+          {
+            staticClass: ["itemsScroller"],
+            attrs: { scrollDirection: "vertical" },
+          },
+          navNodes
+        )
+      );
+    } else {
+      children.push(h("div", { staticClass: ["itemsWrap"] }, navNodes));
+    }
 
     return h(
       "div",
@@ -261,6 +288,7 @@ export const MdNavRail = {
         style: {
           backgroundColor: c.surfaceContainerLowest,
           borderColor: c.outlineVariant,
+          paddingBottom: needsScroll ? "0spx" : "8spx",
         },
       },
       children

@@ -25,7 +25,7 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 3. **严格遵守 Strip-CSS 白名单**：
    - 容器默认 `display: flex; flex-direction: column`；
    - **禁止**：`display: grid`、`position: fixed|sticky`、`box-shadow`、`backdrop-filter`、`filter`、`--css-var`、`calc()`、`float`、`@media`、复合选择器（`.a > .b` / `:hover`）；一律使用单类名 `.card` 或动态 `:style`；
-   - `MdNavRail` 最多 3 个导航项；任何弹窗模态层高度必须 `<= 210spx`（优先直接用 `MdDialog`）。
+   - `MdNavRail` 推荐 `<= 3` 个高频导航项（超出时组件自动开启纵向 `<scroller>` 滑动）；任何弹窗模态层高度必须 `<= 210spx`（优先直接用 `MdDialog`）。
 4. **生命周期与 128MB Lite 设备兼容**：
    - 拉起输入法会触发 `onHide`——`onHide` 只做 `definePageState(...).save(...)` 快照，绝不销毁活跃请求或清理编辑状态；
    - 定时器、SSE、广播、扫描监听必须在 `beforeDestroy` 中清理，`fetch`/`fetchSSE` 配合 `AbortController` 并在回调校验页面未销毁；

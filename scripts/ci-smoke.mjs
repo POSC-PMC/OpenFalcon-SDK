@@ -30,6 +30,38 @@ const verifyStarterOut = runFalcon([
 ]);
 process.stdout.write(verifyStarterOut);
 
+console.log("[ci-smoke] 2b/4 Building and verifying starter-2d-game...");
+const game2dDir = path.join(root, "templates", "starter-2d-game");
+const game2dNm = path.join(game2dDir, "node_modules");
+let createdGame2dNmLink = false;
+if (!fs.existsSync(game2dNm) && fs.existsSync(path.join(root, "templates", "starter-strip-app", "node_modules"))) {
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(path.join(root, "templates", "starter-strip-app", "node_modules"), game2dNm, linkType);
+  createdGame2dNmLink = true;
+}
+try {
+  process.stdout.write(runFalcon(["build", "--cwd", game2dDir]));
+  process.stdout.write(
+    runFalcon(["verify", path.join(game2dDir, "dist", "org.openpen.starter-2d-game.amr")])
+  );
+} finally {
+  if (createdGame2dNmLink && fs.existsSync(game2dNm)) {
+    fs.unlinkSync(game2dNm);
+  }
+}
+
+if (process.platform === "linux") {
+  console.log("[ci-smoke] 2c/4 Building and verifying starter-native-game...");
+  const nativeDir = path.join(root, "templates", "starter-native-game");
+  execFileSync("bash", [path.join(nativeDir, "tools", "build-amr.sh")], {
+    cwd: nativeDir,
+    stdio: "inherit",
+  });
+  process.stdout.write(
+    runFalcon(["verify", path.join(nativeDir, "dist", "org.openpen.starter-native-game.amr")])
+  );
+}
+
 // 2. Spaced-path create + closed-source build + verify
 console.log("[ci-smoke] 3/4 Testing spaced-path falcon create + build --closed-source + verify...");
 const spaceDir = path.join(root, "templates", "tmp-spaced app dir");

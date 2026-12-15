@@ -34,6 +34,10 @@
     "./dev": {
       "types": "./dist/dev.d.ts",
       "default": "./dist/dev.js"
+    },
+    "./game": {
+      "types": "./dist/game.d.ts",
+      "default": "./dist/game.js"
     }
   },
   "files": ["dist"],

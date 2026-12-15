@@ -21,6 +21,7 @@ export type KnownCapability =
   | "clipboard"
   | "wakelock"
   | "dev.inspector"
+  | "dev.shell"
   | "broadcast"
   | "ime.prompt"
   | "intent"
@@ -38,7 +39,11 @@ export type KnownCapability =
   | "display.32bpp"
   | "ui.webview"
   | "wasm"
-  | "runtime.flutter.v1";
+  | "input.multitouch"
+  | "audio.sfx"
+  | "game.immersive"
+  | "runtime.flutter.v1"
+  | "runtime.native_game.v1";
 
 export type DeviceCapability = KnownCapability | (string & {});
 
@@ -79,6 +84,7 @@ export type ShellPermission =
   | "shell.sysui"
   | "shell.settings"
   | "dev.inspector"
+  | "dev.shell"
   | "pm.install"
   | (string & {});
 
@@ -108,7 +114,8 @@ export interface ManifestIntentFilter {
 }
 
 export interface OpenFalconManifestConfig {
-  runtime?: "quickjs" | "flutter-v1";
+  runtime?: "quickjs" | "flutter-v1" | "native-game-v1";
+  immersive?: boolean;
   entry?: string;
   role?: ShellRole;
   sysui?: SysUiPagesConfig;
@@ -514,6 +521,37 @@ export interface ViewportCaptureResult {
   path: string;
   uri?: string;
   error?: string;
+}
+
+export interface ShellRiskReport {
+  hazardous: boolean;
+  lethal?: boolean;
+  category?: string;
+  target?: string;
+  reason?: string;
+}
+
+export interface ExecShellOptions {
+  cwd?: VirtualUri | string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+  signal?: AbortSignalLike;
+}
+
+export interface ExecShellResult {
+  ok: boolean;
+  exitCode: number;
+  signal?: number;
+  stdout: string;
+  stderr: string;
+  truncated?: boolean;
+  timedOut?: boolean;
+  aborted?: boolean;
+  blocked?: boolean;
+  lethal?: boolean;
+  category?: string;
+  guardrailReason?: string;
+  durationMs?: number;
 }
 
 export interface StripCssValidationIssue {
@@ -944,6 +982,84 @@ export interface UriGrantInfo {
   allowPersist?: boolean;
 }
 
+export interface SfxToneOptions {
+  freqHz: number;
+  durationMs?: number;
+  wave?: "square" | "triangle" | "sawtooth" | "sine" | "noise";
+  volume?: number;
+  slideToHz?: number;
+}
+
+export interface SfxPlayOptions {
+  volume?: number;
+  rate?: number;
+  pan?: number;
+  loop?: boolean;
+}
+
+export interface CanvasImageSourceLike {
+  src?: string;
+  width?: number;
+  height?: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  complete?: boolean;
+  onload?: ((ev?: any) => void) | null;
+  onerror?: ((ev?: any) => void) | null;
+}
+
+export interface Canvas2DContext {
+  fillStyle: string;
+  strokeStyle: string;
+  lineWidth: number;
+  font: string;
+  textAlign: "left" | "center" | "right" | "start" | "end";
+  globalAlpha: number;
+  imageSmoothingEnabled: boolean;
+  save(): void;
+  restore(): void;
+  translate(x: number, y: number): void;
+  scale(sx: number, sy: number): void;
+  rotate(angleRad: number): void;
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  resetTransform(): void;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  arc(x: number, y: number, r: number, startAngle: number, endAngle: number, ccw?: boolean): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+  fill(): void;
+  stroke(): void;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  strokeText(text: string, x: number, y: number, maxWidth?: number): void;
+  measureText(text: string): { width: number };
+  drawImage(image: CanvasImageSourceLike | string, dx: number, dy: number): void;
+  drawImage(image: CanvasImageSourceLike | string, dx: number, dy: number, dw: number, dh: number): void;
+  drawImage(
+    image: CanvasImageSourceLike | string,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number
+  ): void;
+  putRgbaBuffer?(
+    dataOrBuf: Uint8Array | Uint8ClampedArray | ArrayBuffer,
+    width: number,
+    height: number,
+    dx?: number,
+    dy?: number
+  ): void;
+}
+
 export interface OpenFalconGlobalRuntime {
   engine: string;
   version: string;
@@ -954,6 +1070,13 @@ export interface OpenFalconGlobalRuntime {
   hasCapability(cap: DeviceCapability): boolean;
   getCapabilities(): string[];
   resolvePath(uri: VirtualUri | string): string;
+  setImmersiveMode?(enabled: boolean): boolean;
+  isImmersiveMode?(): boolean;
+  sfxLoad?(path: VirtualUri | string): number;
+  sfxUnload?(sfxId: number): boolean;
+  sfxPlay?(sfxId: number, opts?: SfxPlayOptions): number;
+  sfxStop?(voiceId?: number): boolean;
+  sfxTone?(opts: SfxToneOptions): number;
 }
 
 declare global {

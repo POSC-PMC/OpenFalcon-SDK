@@ -192,30 +192,51 @@ export function verifyAmr(amrPath: string): VerifyAmrResult {
         warnings.push("manifest.json missing 'openfalcon' block (legacy app package)");
       } else {
         openSource = typeof ofCfg.openSource === "boolean" ? ofCfg.openSource : undefined;
-        const entryPath = String(ofCfg.entry || "of_app/app.js");
-        if (openSource === false) {
-          const binPath = entryPath.endsWith(".bin") ? entryPath : `${entryPath}.bin`;
-          const binEnt = entryMap.get(binPath);
-          if (!binEnt) {
-            errors.push(`openSource=false requires precompiled bytecode '${binPath}'`);
-          } else {
-            const bytes = readZipEntryBuffer(zipBuf, binEnt);
-            if (bytes.length === 0 || bytes[0] !== 0x05) {
-              errors.push(
-                `'${binPath}' does not start with QuickJS BC_VERSION=5 tag (0x05)`
-              );
-            }
+        const runtimeKind = String(ofCfg.runtime || "quickjs");
+        if (runtimeKind === "flutter-v1") {
+          const hasFlutterSo =
+            entryMap.has("of_flutter/libapp.so") ||
+            entryMap.has("of_flutter/libapp_x64.so");
+          if (!hasFlutterSo) {
+            errors.push("runtime='flutter-v1' requires of_flutter/libapp.so or of_flutter/libapp_x64.so");
           }
-          for (const k of entryMap.keys()) {
-            if (k.startsWith("of_app/") && k.endsWith(".js")) {
-              warnings.push(`openSource=false archive still contains JS source '${k}'`);
-            }
+          if (!entryMap.has("app.js.bin") && !entryMap.has("of_app/app.js")) {
+            warnings.push("flutter-v1 package missing stock fallback stub 'app.js.bin'");
+          }
+        } else if (runtimeKind === "native-game-v1") {
+          const gameBins = Array.from(entryMap.keys()).filter((k) => k.startsWith("of_game/bin/game_"));
+          if (gameBins.length === 0) {
+            errors.push("runtime='native-game-v1' requires at least one binary under 'of_game/bin/game_*'");
+          }
+          if (!entryMap.has("app.js.bin") && !entryMap.has("of_app/app.js")) {
+            warnings.push("native-game-v1 package missing stock fallback stub 'app.js.bin'");
           }
         } else {
-          const jsEnt = entryMap.get(entryPath);
-          const binEnt = entryMap.get(`${entryPath}.bin`);
-          if (!jsEnt && !binEnt) {
-            errors.push(`Missing OpenFalcon entry '${entryPath}' (or '${entryPath}.bin')`);
+          const entryPath = String(ofCfg.entry || "of_app/app.js");
+          if (openSource === false) {
+            const binPath = entryPath.endsWith(".bin") ? entryPath : `${entryPath}.bin`;
+            const binEnt = entryMap.get(binPath);
+            if (!binEnt) {
+              errors.push(`openSource=false requires precompiled bytecode '${binPath}'`);
+            } else {
+              const bytes = readZipEntryBuffer(zipBuf, binEnt);
+              if (bytes.length === 0 || bytes[0] !== 0x05) {
+                errors.push(
+                  `'${binPath}' does not start with QuickJS BC_VERSION=5 tag (0x05)`
+                );
+              }
+            }
+            for (const k of entryMap.keys()) {
+              if (k.startsWith("of_app/") && k.endsWith(".js")) {
+                warnings.push(`openSource=false archive still contains JS source '${k}'`);
+              }
+            }
+          } else {
+            const jsEnt = entryMap.get(entryPath);
+            const binEnt = entryMap.get(`${entryPath}.bin`);
+            if (!jsEnt && !binEnt) {
+              errors.push(`Missing OpenFalcon entry '${entryPath}' (or '${entryPath}.bin')`);
+            }
           }
         }
         if (ofCfg.intents !== undefined) {

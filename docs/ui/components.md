@@ -7,7 +7,7 @@
 | 组件 | 核心 Props | 事件 / 插槽 | 使用要点 |
 |---|---|---|---|
 | `MdScaffold` | `padded?: boolean` *(默认 `true`)* | `#rail` 左侧栏、默认主区域 | 全屏根容器，自动横排左侧 `MdNavRail` + 右侧主体栈 |
-| `MdNavRail` | `items: MdNavItem[]`、`activeKey`、`showBack` | `@change(key)` | 条形屏专用紧凑竖栏（`70spx` 宽），**最多放 3 个 `items`** |
+| `MdNavRail` | `items: MdNavItem[]`、`activeKey`、`showBack` | `@change(key)` | 条形屏专用紧凑竖栏（`70spx` 宽），推荐 `<= 3` 项（超出自动开启纵向滑动） |
 | `MdTopAppBar` | `title`、`subtitle` | 默认插槽放右侧 `MdChip` / `MdBadge` | 顶部栏（`40spx` 高） |
 | `MdScroller` | `direction?: "horizontal" \| "vertical"` | 默认插槽 | **横向卡片流用 `"horizontal"`，列表用 `"vertical"`** |
 | `MdDivider` | `vertical?: boolean` | — | `1px` `outlineVariant` 分隔线 |

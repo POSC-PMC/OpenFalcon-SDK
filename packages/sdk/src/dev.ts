@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 import type {
   DomInspectReport,
+  ExecShellOptions,
+  ExecShellResult,
   InstallPackageResult,
   JsErrorEntry,
   JsLogSnapshot,
+  ShellRiskReport,
   StripCssValidationIssue,
   StripCssValidationResult,
   ViewportCaptureResult,
@@ -58,6 +61,153 @@ export function captureViewport(
 
 export function installAmr(amrUri: string): InstallPackageResult {
   return installPackage(amrUri);
+}
+
+const LETHAL_SHELL_PATTERNS: Array<{ re: RegExp; category: string; reason: string }> = [
+  {
+    re: /\b(?:of=\/dev\/(?:mmcblk|mtd)|flashcp|nandwrite|mtd_debug|mkfs(?:\.[a-z0-9]+)?|fdisk\s|parted\s)/i,
+    category: "boot_or_sys_mutation",
+    reason: "Direct raw block-device / flash / partition write risks permanent device bricking",
+  },
+  {
+    re: /\brm\s+(?:[^\n]*\s)?(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--no-preserve-root)[^\n]*\s+\/(?:\s|$)/i,
+    category: "boot_or_sys_mutation",
+    reason: "Root filesystem recursive deletion risks permanent device bricking",
+  },
+  {
+    re: /(?:(?:pkill|killall|kill\s)[^\n]*(?:adbd|sshd|remote_debug)|rm\s[^\n]*\.adb_auth_verified)/i,
+    category: "adb_kill",
+    reason: "Terminating ADB/SSH recovery daemon or deleting auth marker severs unbrick recovery",
+  },
+];
+
+const HAZARDOUS_SHELL_PATTERNS: Array<{ re: RegExp; category: string; reason: string }> = [
+  {
+    re: /(?:evtest[^\n]*--grab|shota_dualkey|loli_dualkey|dualkey_final\.sh)/i,
+    category: "input_grab",
+    reason: "Exclusive input grab can permanently disable HOME/POWER keys",
+  },
+  {
+    re: /(?:pkill|killall)[^\n]*(?:of-agent|weston|surfaceflinger|guardian_run|rundictpen|bluealsa|miniapp\b)/i,
+    category: "runtime_kill",
+    reason: "Killing critical system/runtime daemon risks UI black screen",
+  },
+  {
+    re: /(?:insmod\s|rmmod\s|modprobe\s|mount\s+[^\n]*(?:--bind|remount,rw)[^\n]*(?:\/usr|\/etc|\/oem|\/lib|\/system|\/boot))/i,
+    category: "boot_or_sys_mutation",
+    reason: "Kernel module or system mount mutation risks boot failure",
+  },
+  {
+    re: /(?:\/userdisk\/skip_re|\/userdisk\/openfalcon|\/etc\/hosts|(?:cp|mv|rm|chmod|tee|ln|>)\s*[^\n]*(?:\/oem\/|\/etc\/|\/usr\/|\/boot\/|packages\.json))/i,
+    category: "boot_or_sys_mutation",
+    reason: "Command mutates protected system directory, boot hook, or package registry",
+  },
+];
+
+export function classifyShellRisk(command: string): ShellRiskReport {
+  const cmd = String(command ?? "");
+  const ofMod = getNativeModule("openfalcon");
+  if (typeof ofMod?.classifyShellRisk === "function") {
+    const res = ofMod.classifyShellRisk(cmd);
+    if (res && typeof res === "object") {
+      return {
+        hazardous: Boolean(res.hazardous),
+        lethal: Boolean(res.lethal),
+        category: typeof res.category === "string" ? res.category : undefined,
+        target: typeof res.target === "string" ? res.target : undefined,
+        reason: typeof res.reason === "string" ? res.reason : undefined,
+      };
+    }
+  }
+  for (const p of LETHAL_SHELL_PATTERNS) {
+    if (p.re.test(cmd)) {
+      return { hazardous: true, lethal: true, category: p.category, reason: p.reason };
+    }
+  }
+  for (const p of HAZARDOUS_SHELL_PATTERNS) {
+    if (p.re.test(cmd)) {
+      return { hazardous: true, lethal: false, category: p.category, reason: p.reason };
+    }
+  }
+  return { hazardous: false, lethal: false };
+}
+
+export async function execShell(
+  command: string,
+  opts: ExecShellOptions = {}
+): Promise<ExecShellResult> {
+  const ofMod = getNativeModule("openfalcon");
+  if (typeof ofMod?.execShell !== "function") {
+    return {
+      ok: false,
+      exitCode: -1,
+      stdout: "",
+      stderr: "[OpenFalcon SDK] Native 'openfalcon.execShell' unavailable on this firmware",
+      blocked: false,
+    };
+  }
+  if (opts.signal?.aborted) {
+    return {
+      ok: false,
+      exitCode: 130,
+      stdout: "",
+      stderr: "Aborted before execution",
+      aborted: true,
+    };
+  }
+
+  const nativePromise: any = ofMod.execShell({
+    command,
+    cwd: opts.cwd,
+    timeoutMs: opts.timeoutMs ?? 10000,
+    maxOutputBytes: opts.maxOutputBytes ?? 32768,
+  });
+
+  const reqId: string = String(nativePromise?.reqId ?? "");
+  let cleanupAbort = () => {};
+  if (opts.signal && typeof opts.signal.addEventListener === "function") {
+    const onAbort = () => {
+      if (reqId && typeof ofMod.abortShell === "function") {
+        try {
+          ofMod.abortShell(reqId);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    opts.signal.addEventListener("abort", onAbort, { once: true });
+    cleanupAbort = () => {
+      try {
+        opts.signal?.removeEventListener?.("abort", onAbort);
+      } catch {
+        // ignore
+      }
+    };
+  }
+
+  try {
+    const raw = await nativePromise;
+    return {
+      ok: Boolean(raw?.ok),
+      exitCode: Number(raw?.exitCode ?? -1),
+      signal: typeof raw?.signal === "number" && raw.signal > 0 ? raw.signal : undefined,
+      stdout: String(raw?.stdout ?? ""),
+      stderr: String(raw?.stderr ?? ""),
+      truncated: Boolean(raw?.truncated),
+      timedOut: Boolean(raw?.timedOut),
+      aborted: Boolean(raw?.aborted),
+      blocked: Boolean(raw?.blocked),
+      lethal: Boolean(raw?.lethal),
+      category: typeof raw?.category === "string" && raw.category ? raw.category : undefined,
+      guardrailReason:
+        typeof raw?.guardrailReason === "string" && raw.guardrailReason
+          ? raw.guardrailReason
+          : undefined,
+      durationMs: typeof raw?.durationMs === "number" ? raw.durationMs : undefined,
+    };
+  } finally {
+    cleanupAbort();
+  }
 }
 
 /** Must stay aligned with `SUPPORTED_STRIP_STYLE_KEYS` in `@openfalcon/vite-plugin/src/sfc.ts`. */
