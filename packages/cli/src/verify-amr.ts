@@ -291,11 +291,11 @@ export function verifyAmr(amrPath: string): VerifyAmrResult {
   }
 
   for (const [name, ent] of entryMap.entries()) {
-    if (name.endsWith(".so") && !ent.isDirectory) {
+    if ((name.endsWith(".so") || name.startsWith("of_game/bin/game_")) && !ent.isDirectory) {
       const elf = inspectElf(name, readZipEntryBuffer(zipBuf, ent));
       elfBinaries.push(elf);
       if (!elf.valid) {
-        errors.push(`Invalid ELF header in native library '${name}'`);
+        errors.push(`Invalid ELF header in native binary '${name}'`);
       }
     }
   }

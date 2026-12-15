@@ -1134,7 +1134,12 @@
     ];
     if (preset.supportsLeftHandMode) caps.push("hand.left");
     if (preset.maxIdleBackgroundApps > 0) caps.push("background.multiTask");
-    if (preset.tier === "pro") caps.push("runtime.native_game.v1");
+    if (preset.tier === "pro") {
+      caps.push("gpu.gles2", "canvas.glesBatch");
+    }
+    if (preset.boardId !== "youdao-r3") {
+      caps.push("runtime.native_game.v1");
+    }
     caps.push("display.32bpp");
     return caps;
   }
@@ -1204,7 +1209,7 @@
       screenHeight: p.height,
       displayBpp: 32,
       supportsLeftHandMode: p.supportsLeftHandMode,
-      gpuAccelerated: true,
+      gpuAccelerated: p.tier === "pro",
       renderer: "Web-Flexbox",
       maxIdleBackgroundApps: p.maxIdleBackgroundApps,
       jsHeapLimitBytes: p.jsHeapLimitMB * 1024 * 1024,

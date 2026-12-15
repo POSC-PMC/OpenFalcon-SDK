@@ -1,4 +1,4 @@
-# 多机型适配 (R3 / X3S / P5 / X7P)
+# 多机型适配 (R3 / X5 / X3S / P5 / X6P / X7P)
 
 遵循一条核心准则：**所有布局、坐标、内存策略和外设差异必须通过 `getRuntimeInfo()` 与 `hasCapability()` 收口**，禁止在业务页面里写 `if (model === "R3")` 等型号硬编码分支。
 
@@ -7,10 +7,12 @@
 | 设备Preset | 分辨率 | 等级 (`tier`) | 后端 / 架构 | 左手 180° 翻转 | 后台常驻数 | `1spx` 对应像素 |
 |---|---|---|---|---|---|---|
 | **Youdao R3** (`r3`) | `640 × 172` | `lite` (128MB) | `armv7l uClibc` / KMS | 否 | `0`（单任务快照） | `0.717 px` |
-| **Youdao X3S** (`x3s`) | `800 × 254` | `pro` (1GB) | `aarch64 glibc 2.29` / Wayland | 是 | `2` | `1.058 px` |
+| **Youdao X5** (`x5`) | `800 × 254` | `pro` (344MB) | `armv7l glibc 2.23` / FBDEV Static Cairo | 是 | `0`（软渲染可跑 `native-game-v1`） | `1.058 px` |
+| **Youdao X3S** (`x3s`) | `800 × 254` | `pro` (1GB) | `aarch64 glibc 2.29` / Wayland GLES2 | 是 | `2` | `1.058 px` |
 | **Youdao P5** (`p5`) | `960 × 266` | `pro` (1GB) | `aarch64 glibc 2.29` / Wayland GLES2 | 是 | `3 ~ 4` | `1.108 px` |
-| **Youdao X6 Pro** (`x6pro`) | `960 × 266` | `pro` | CV1826(`arm32`) / RK3562(`arm64`) | 是 | `4` | `1.108 px` |
-| **Youdao X7 Pro** (`x7pro`) | `936 × 280` | `pro` | `aarch64` / Wayland | 是 | `12` | `1.167 px` |
+| **Youdao X6 Pro Gen1** (`x6pro_cv1826`) | `960 × 266` | `pro` | CV1826(`armv7l glibc 2.23`) / FBDEV | 是 | `0`（支持软件帧缓冲游戏） | `1.108 px` |
+| **Youdao X6 Pro Gen2** (`x6pro`) | `960 × 266` | `pro` | RK3562(`aarch64 glibc 2.36`) / Wayland GLES2 | 是 | `4` | `1.108 px` |
+| **Youdao X7 Pro** (`x7pro`) | `936 × 280` | `pro` | `aarch64 glibc 2.36` / Wayland GLES2 | 是 | `12` | `1.167 px` |
 
 > [!WARNING]
 > **R3 极窄屏警戒线**：`R3` 在 `240spx` 标尺下的物理高只有 `172px`，而总可用宽度高达 `893spx`。
@@ -38,5 +40,6 @@ const canLeftHandFlip = hasCapability("hand.left");
 
 - 核心底座：`openfalcon`、`spx`、`virtual_fs`、`fs`、`kv`、`sqlite`、`zip`、`zip.pack`
 - 网络与加密：`http`、`http.stream`、`http.download`、`crypto`、`crypto.sha256`、`crypto.hmac`
-- 交互与系统：`ime.prompt`、`clipboard`、`wakelock`、`broadcast`、`dev.inspector`、`hand.left`、`grip.flip180`、`ai.aid`
-- 扩展运行时：`background.multiTask`、`gpu.gles2`、`runtime.flutter.v1`
+- 媒体与图形：`audio.sfx`、`canvas.2d`、`canvas.batch`、`canvas.putRgba`、`canvas.glesBatch`、`gpu.gles2`、`gfx.2d_accel`（预留）
+- 交互与系统：`ime.prompt`、`clipboard`、`wakelock`、`broadcast`、`dev.inspector`、`hand.left`、`grip.flip180`、`ai.aid`、`input.multitouch`、`input.keyEvents`
+- 扩展运行时：`background.multiTask`、`runtime.flutter.v1`、`runtime.native_game.v1`（非 uClibc 且 ≥200 MiB 设备开放）

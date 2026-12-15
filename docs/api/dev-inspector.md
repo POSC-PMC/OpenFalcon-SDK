@@ -1,6 +1,6 @@
-# 开发期自检 (`dev.inspector` & `validateStripCss`)
+# 开发期自检 (`dev.inspector`、`validateStripCss` & `shell.exec`)
 
-OpenFalcon Runtime v0.3.0 内置开发者自检桥接 API（适合 IDE 类 / 笔上调试器 / 自动化测试应用在设备本机运行自检）。
+OpenFalcon Runtime v0.4.0 内置开发者自检与受控 Shell 诊断桥接 API（适合 IDE 类 / 笔上调试器 / 自动化测试应用在设备本机运行自检）。
 
 ## 权限配置
 
@@ -48,4 +48,12 @@ const cssCheck = validateStripCss(".box { display: grid; box-shadow: 0 2px 4px #
 
 // 5. 静默安装本地打包好的 .amr（需要 pm.install 或 dev.inspector）
 const inst = installAmr("tmp://my-built-app.amr");
+
+// 6. Shell 命令风险分级与受控执行（需在 manifest 声明 shell.exec 权限）
+import { classifyShellRisk, execShell } from "@openfalcon/sdk";
+const risk = classifyShellRisk("ls -la /tmp");
+if (!risk.hazardous) {
+  const res = await execShell("ls -la /tmp");
+  console.log(res.stdout);
+}
 ```

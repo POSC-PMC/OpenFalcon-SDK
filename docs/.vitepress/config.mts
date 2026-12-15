@@ -46,7 +46,7 @@ export default defineConfig({
           { text: "工程结构与双入口 .amr", link: "/guide/architecture" },
           { text: "【必读】240spx 与 Strip-CSS 铁律", link: "/guide/strip-layout-css" },
           { text: "虚拟存储与 128MB 状态恢复", link: "/guide/storage-and-state" },
-          { text: "多机型适配 (R3 / X3S / P5 / X7P)", link: "/guide/multi-device" },
+          { text: "多机型适配 (R3 / X5 / X3S / P5 / X6P / X7P)", link: "/guide/multi-device" },
         ],
       },
       {
@@ -72,6 +72,7 @@ export default defineConfig({
         text: "进阶开发",
         items: [
           { text: "自定义桌面 Launcher 与控制中心 SysUI", link: "/advanced/custom-launcher-sysui" },
+          { text: "条形屏 2D 与原生 C/C++ 游戏", link: "/advanced/game-development" },
           { text: "Flutter Sidecar 与原生 C/C++ JSAPI", link: "/advanced/flutter-and-native" },
         ],
       },

@@ -19,9 +19,16 @@
 extern "C" {
 
 #if defined(OF_GLIBC_COMPAT_229)
-// AArch64 _STAT_VER_LINUX is 0 in glibc <= 2.32
 #ifndef _STAT_VER_LINUX
+#if defined(__aarch64__) || defined(__riscv)
 #define _STAT_VER_LINUX 0
+#elif defined(__x86_64__)
+#define _STAT_VER_LINUX 1
+#elif defined(__arm__)
+#define _STAT_VER_LINUX 3
+#else
+#define _STAT_VER_LINUX 0
+#endif
 #endif
 
 extern int __xstat(int ver, const char *path, struct stat *buf);

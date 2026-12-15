@@ -56,6 +56,23 @@ void fillCircle(uint32_t *fb, int w, int h, float cx, float cy, float rad, uint3
     }
 }
 
+void drawGlyph3x5(uint32_t *fb, int w, int h, int x, int y, int sc, char ch, uint32_t col) {
+    uint16_t bits = 0;
+    switch (ch) {
+        case '1': bits = 0b010110010010111; break;
+        case '2': bits = 0b111001111100111; break;
+        case 'X': case 'x': bits = 0b101101010101101; break;
+        default: return;
+    }
+    for (int row = 0; row < 5; ++row) {
+        for (int c = 0; c < 3; ++c) {
+            if ((bits >> ((4 - row) * 3 + (2 - c))) & 1) {
+                fillRect(fb, w, h, x + c * sc, y + row * sc, sc, sc, col);
+            }
+        }
+    }
+}
+
 struct ToneVoice {
     bool active = false;
     float phase = 0.0f;
@@ -110,14 +127,17 @@ int main(int /*argc*/, char ** /*argv*/) {
     }
     of_game_set_immersive(true);
 
-    const int W = of_game_width();
-    const int H = of_game_height();
+    const int fullW = of_game_width();
+    const int fullH = of_game_height();
+    bool lowResMode = false;
+    of_game_set_render_size(fullW, fullH, false);
+
+    int W = of_game_render_width();
+    int H = of_game_render_height();
 
     TouchSlot touches[OF_GAME_MAX_TOUCH_SLOTS]{};
     float leftPadY = H * 0.5f;
     float rightPadY = H * 0.5f;
-    const float padH = std::max(44.0f, H * 0.28f);
-    const float padW = 12.0f;
 
     float bx = W * 0.5f;
     float by = H * 0.5f;
@@ -128,8 +148,41 @@ int main(int /*argc*/, char ** /*argv*/) {
     bool paused = false;
     ToneVoice voice;
 
+    auto toggleRenderScale = [&]() {
+        const float oldW = static_cast<float>(std::max(1, W));
+        const float oldH = static_cast<float>(std::max(1, H));
+        lowResMode = !lowResMode;
+        if (lowResMode) {
+            of_game_set_render_size(std::max(64, fullW / 2), std::max(32, fullH / 2), true);
+        } else {
+            of_game_set_render_size(fullW, fullH, false);
+        }
+        const int newW = of_game_render_width();
+        const int newH = of_game_render_height();
+        const float sx = static_cast<float>(newW) / oldW;
+        const float sy = static_cast<float>(newH) / oldH;
+        W = newW;
+        H = newH;
+        bx *= sx;
+        by *= sy;
+        bvx *= sx;
+        bvy *= sy;
+        leftPadY *= sy;
+        rightPadY *= sy;
+        for (uint32_t i = 0; i < OF_GAME_MAX_TOUCH_SLOTS; ++i) {
+            touches[i].x *= sx;
+            touches[i].y *= sy;
+        }
+        triggerTone(voice, lowResMode ? 720.0f : 480.0f, 0.06f);
+    };
+
     int64_t prevNs = nowMonotonicNs();
     while (!of_game_should_quit()) {
+        const int pillX = lowResMode ? 5 : 10;
+        const int pillY = lowResMode ? 4 : 8;
+        const int pillW = lowResMode ? 24 : 46;
+        const int pillH = lowResMode ? 12 : 22;
+
         OfGameEvent ev{};
         while (of_game_poll_event(&ev)) {
             if (ev.type == OF_GAME_EVENT_SHUTDOWN || ev.type == OF_GAME_EVENT_NAVIGATE_BACK) {
@@ -145,12 +198,28 @@ int main(int /*argc*/, char ** /*argv*/) {
                     paused = !paused;
                 }
             } else if (ev.type == OF_GAME_EVENT_TOUCH && ev.pointerSlot < OF_GAME_MAX_TOUCH_SLOTS) {
+                if (ev.touchPhase == OF_GAME_TOUCH_DOWN &&
+                    ev.x >= static_cast<float>(pillX - 4) && ev.x <= static_cast<float>(pillX + pillW + 4) &&
+                    ev.y >= static_cast<float>(pillY - 4) && ev.y <= static_cast<float>(pillY + pillH + 4)) {
+                    toggleRenderScale();
+                    continue;
+                }
                 auto &s = touches[ev.pointerSlot];
                 s.down = (ev.touchPhase == OF_GAME_TOUCH_DOWN || ev.touchPhase == OF_GAME_TOUCH_MOVE);
                 s.x = ev.x;
                 s.y = ev.y;
             }
         }
+
+        const float padH = std::max(lowResMode ? 22.0f : 44.0f, H * 0.28f);
+        const float padW = lowResMode ? 6.0f : 12.0f;
+        const float wallPadX = lowResMode ? 19.0f : 38.0f;
+        const float paddleXMargin = lowResMode ? 10.0f : 20.0f;
+        const float ballRadius = lowResMode ? 3.5f : 7.0f;
+        const float touchRadius = lowResMode ? 6.0f : 12.0f;
+        const float speedResetX = lowResMode ? 130.0f : 260.0f;
+        const float speedResetY = lowResMode ? 60.0f : 120.0f;
+        const float maxVx = lowResMode ? 260.0f : 520.0f;
 
         int64_t curNs = nowMonotonicNs();
         float dt = std::min(0.05f, std::max(0.001f, static_cast<float>(curNs - prevNs) / 1e9f));
@@ -179,39 +248,40 @@ int main(int /*argc*/, char ** /*argv*/) {
             bx += bvx * dt;
             by += bvy * dt;
 
-            if (by < 10.0f) {
-                by = 10.0f;
+            const float marginY = lowResMode ? 5.0f : 10.0f;
+            if (by < marginY) {
+                by = marginY;
                 bvy = std::abs(bvy);
                 triggerTone(voice, 360.0f, 0.05f);
-            } else if (by > H - 10.0f) {
-                by = H - 10.0f;
+            } else if (by > H - marginY) {
+                by = H - marginY;
                 bvy = -std::abs(bvy);
                 triggerTone(voice, 360.0f, 0.05f);
             }
 
-            if (bx <= 38.0f && bvx < 0.0f && std::abs(by - leftPadY) <= padH * 0.5f + 8.0f) {
-                bx = 38.0f;
-                bvx = std::min(520.0f, std::abs(bvx) * 1.04f);
+            if (bx <= wallPadX && bvx < 0.0f && std::abs(by - leftPadY) <= padH * 0.5f + marginY) {
+                bx = wallPadX;
+                bvx = std::min(maxVx, std::abs(bvx) * 1.04f);
                 bvy += (by - leftPadY) * 2.2f;
                 triggerTone(voice, 540.0f, 0.08f);
-            } else if (bx >= W - 38.0f && bvx > 0.0f && std::abs(by - rightPadY) <= padH * 0.5f + 8.0f) {
-                bx = W - 38.0f;
-                bvx = -std::min(520.0f, std::abs(bvx) * 1.04f);
+            } else if (bx >= W - wallPadX && bvx > 0.0f && std::abs(by - rightPadY) <= padH * 0.5f + marginY) {
+                bx = W - wallPadX;
+                bvx = -std::min(maxVx, std::abs(bvx) * 1.04f);
                 bvy += (by - rightPadY) * 2.2f;
                 triggerTone(voice, 620.0f, 0.08f);
             } else if (bx < 0.0f) {
                 rightScore++;
                 bx = W * 0.5f;
                 by = H * 0.5f;
-                bvx = 260.0f;
-                bvy = 120.0f;
+                bvx = speedResetX;
+                bvy = speedResetY;
                 triggerTone(voice, 220.0f, 0.16f);
             } else if (bx > W) {
                 leftScore++;
                 bx = W * 0.5f;
                 by = H * 0.5f;
-                bvx = -260.0f;
-                bvy = -120.0f;
+                bvx = -speedResetX;
+                bvy = -speedResetY;
                 triggerTone(voice, 220.0f, 0.16f);
             }
         }
@@ -224,35 +294,51 @@ int main(int /*argc*/, char ** /*argv*/) {
             std::memset(fb, 0, static_cast<size_t>(W) * static_cast<size_t>(H) * 4u);
 
             // Center dashed divider & border lines
-            for (int y = 8; y < H - 8; y += 18) {
-                fillRect(fb, W, H, W / 2 - 2, y, 4, 10, argb(255, 60, 72, 92));
+            const int stepY = lowResMode ? 9 : 18;
+            const int dashH = lowResMode ? 5 : 10;
+            const int dashW = lowResMode ? 2 : 4;
+            for (int y = 4; y < H - 4; y += stepY) {
+                fillRect(fb, W, H, W / 2 - dashW / 2, y, dashW, dashH, argb(255, 60, 72, 92));
             }
             fillRect(fb, W, H, 0, 0, W, 2, argb(255, 45, 55, 72));
             fillRect(fb, W, H, 0, H - 2, W, 2, argb(255, 45, 55, 72));
 
             // Paddles
-            fillRect(fb, W, H, 20, static_cast<int>(leftPadY - padH * 0.5f),
+            fillRect(fb, W, H, static_cast<int>(paddleXMargin), static_cast<int>(leftPadY - padH * 0.5f),
                      static_cast<int>(padW), static_cast<int>(padH), argb(255, 77, 166, 255));
-            fillRect(fb, W, H, W - 20 - static_cast<int>(padW), static_cast<int>(rightPadY - padH * 0.5f),
+            fillRect(fb, W, H, W - static_cast<int>(paddleXMargin) - static_cast<int>(padW),
+                     static_cast<int>(rightPadY - padH * 0.5f),
                      static_cast<int>(padW), static_cast<int>(padH), argb(255, 255, 95, 109));
 
             // Ball
-            fillCircle(fb, W, H, bx, by, 7.0f, argb(255, 100, 245, 210));
+            fillCircle(fb, W, H, bx, by, ballRadius, argb(255, 100, 245, 210));
 
             // Active touch indicators (demonstrates 5-slot multi-touch)
             for (uint32_t i = 0; i < OF_GAME_MAX_TOUCH_SLOTS; ++i) {
                 if (touches[i].down) {
-                    fillCircle(fb, W, H, touches[i].x, touches[i].y, 12.0f, argb(255, 255, 214, 102));
+                    fillCircle(fb, W, H, touches[i].x, touches[i].y, touchRadius, argb(255, 255, 214, 102));
                 }
             }
 
             // Score pips near top center
+            const int pipSz = lowResMode ? 4 : 8;
+            const int pipStep = lowResMode ? 6 : 12;
+            const int pipY = lowResMode ? 6 : 12;
             for (int i = 0; i < std::min(10, leftScore); ++i) {
-                fillRect(fb, W, H, W / 2 - 24 - i * 12, 12, 8, 8, argb(255, 77, 166, 255));
+                fillRect(fb, W, H, W / 2 - pipStep * 2 - i * pipStep, pipY, pipSz, pipSz, argb(255, 77, 166, 255));
             }
             for (int i = 0; i < std::min(10, rightScore); ++i) {
-                fillRect(fb, W, H, W / 2 + 16 + i * 12, 12, 8, 8, argb(255, 255, 95, 109));
+                fillRect(fb, W, H, W / 2 + pipStep + i * pipStep, pipY, pipSz, pipSz, argb(255, 255, 95, 109));
             }
+
+            // Top-left [1X] / [2X] render scale pill
+            fillRect(fb, W, H, pillX, pillY, pillW, pillH,
+                     lowResMode ? argb(255, 42, 118, 86) : argb(255, 46, 56, 78));
+            const int gSc = lowResMode ? 1 : 2;
+            const int gx = pillX + (pillW - 8 * gSc) / 2;
+            const int gy = pillY + (pillH - 5 * gSc) / 2;
+            drawGlyph3x5(fb, W, H, gx, gy, gSc, lowResMode ? '2' : '1', argb(255, 240, 246, 255));
+            drawGlyph3x5(fb, W, H, gx + 4 * gSc, gy, gSc, 'X', argb(255, 240, 246, 255));
 
             of_game_present_software();
         }

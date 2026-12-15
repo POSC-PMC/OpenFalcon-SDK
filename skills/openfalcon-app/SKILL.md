@@ -9,10 +9,10 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 
 ## 标准开发闭环
 
-1. **初始化工程**：`npx falcon create <dir> [--template app|launcher|sysui] [--open-source | --closed-source]`
-2. **编写页面与 UI**：使用 Vue 2 SFC（`<template>` + `<script lang="ts">` + `<style>`）配合 `@openfalcon/ui` Pure-Black Material 3 组件。
-3. **浏览器热重载预览**：`npx falcon dev --web --profile p5`（在浏览器条形屏模拟器中验证 `p5`/`r3` 切换、180° 握笔翻转、`越界: 0`、虚拟 `openIme` 与「模拟 128MB 驱逐」）。
-4. **打包与离线校验**：`npx falcon build && npx falcon verify`（校验双入口字节码 `BC_VERSION=5`/`BC_VERSION=1`、无反斜杠 ZIP 路径与 ELF 架构）。
+1. **初始化工程**：`npx falcon create <dir> [--template app|2d-game|native-game|launcher|sysui] [--open-source | --closed-source]`
+2. **编写页面与 UI**：Vue 2 SFC（配合 `@openfalcon/ui` Pure-Black Material 3）或 2D/原生游戏（`@openfalcon/sdk/game` / `openfalcon_game.h`）。
+3. **浏览器热重载预览**：`npx falcon dev --web --profile p5`（在浏览器条形屏模拟器中验证 `r3`/`x5`/`x3s`/`p5`/`x6pro_cv1826`/`x6pro`/`x7pro`、180° 握笔翻转、`越界: 0`、虚拟 `openIme`、游戏键盘映射与「模拟 128MB 驱逐」）。
+4. **打包与离线校验**：`npx falcon build && npx falcon verify`（`native-game` 使用 `./tools/build-amr.sh && npx falcon verify`；校验双入口字节码 `BC_VERSION=5`/`BC_VERSION=1`、无反斜杠 ZIP 路径与 `of_game/bin/game_*` ELF 架构）。
 5. **真机一键联调（可选）**：`npx falcon doctor` 确认设备后执行 `npx falcon run` 或 `npx falcon dev --adb`，并用 `npx falcon logs --tail 50` 查验零异常。
 
 ## 不可跳过的工程边界
@@ -40,6 +40,7 @@ description: Build and test Youdao Dictionary Pen OpenFalcon MiniApps, custom la
 - **本地存储、数据库与压缩**：`fs`（`readBytesSync`、`writeBytesSync`、`readRangeSync`、`writeRangeSync`、`copyFileSync`、`renameSync`、`getStorageSpace`、`joinPath`）、`kv`（`kvKeys`、`kvHas`、`kvClear`、`createPreferences`、`definePageState`）、`openDatabase`（SQLite3 事务 + `SAVEPOINT` 回滚）、`zip`（`packDir`、`listZip`、`extractZip`）。
 - **系统交互与开发自检**：`openIme`（Promise）、`setKeepScreenOn`/`isKeepScreenOn`、`getMemoryInfo`、`sha256`/`hmacSha256`/`md5`/`randomUUID`、`clipboard`、`createEventBus`、`emitBroadcast`/`onBroadcast`、`inspectAppDom`、`captureViewport`、`getAppLogs`/`getAppErrors`、`validateStripCss`、`installAmr`。
 - **音频、`<video>` 与控制中心**：`createAudioPlayer`、`playAudio`/`pauseAudio`/`resumeAudio`/`stopAudio`/`seekAudio`/`setAudioRate`、Web 全局 `new Audio(src)`（运行时静态集成 `miniaudio`+`stb_vorbis` 兜底 MP3/WAV/FLAC/OGG，`ffmpeg` 可选增强）、`<video src="app://..." poster="..." loop />`、`updateMediaSession`/`onMediaAction`/`clearMediaSession`。
+- **2D 与原生 C/C++ 游戏 (`@openfalcon/sdk/game` & `native-game-v1`)**：`createGameLoop`、`setGameImmersiveMode`、`playRetroTone`、`createSoundPool`、`createMultiTouchState`、`createVirtualDpad`/`createVirtualButton`、`onGameKey`（统一 `PEN_TIP`/`PEN_BTN`/`FUNC` 与模拟器按键）、`createSpriteSheet`、`blitRgbaFramebuffer`；原生 C/C++ 单头文件 [`openfalcon_game.h`](../../native/include/openfalcon_game.h) 支持 5 指触控、48kHz 音频环、`of_game_set_render_size(w, h, nearest)` 子分辨率邻近放大（支持 ≥200 MiB `armv7l glibc` 软渲染与 `aarch64` EGL/GLES 3D）及 `of_game_open_ime` 系统输入法；`manifest.json` 需用 `openfalcon.requires` 声明 `runtime.native_game.v1`（及按需 `gpu.gles2`）。
 - **Strip UI (`@openfalcon/ui`)**：`MdScaffold`、`MdNavRail`、`MdTopAppBar`、`MdScroller`、`MdCard`、`MdButton`、`MdIconButton`、`MdChip`、`MdSwitch`、`MdListItem`、`MdLinearProgress`、`MdDivider`、`MdIcon`、`MdTextField`、`MdPromptBar`、`MdCodeView`、`MdDialog`、`MdBadge`、`MdEmptyState`。
 
 详细 API 示例与排障手册见 `docs/`（以及文档站构建产物 `/llms-full.txt`）。

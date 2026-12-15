@@ -34,6 +34,7 @@ export type KnownCapability =
   | "hand.left"
   | "grip.flip180"
   | "gpu.gles2"
+  | "gfx.2d_accel"
   | "ai.aid"
   | "background.multiTask"
   | "display.32bpp"

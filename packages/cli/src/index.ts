@@ -81,7 +81,7 @@ function parseOpenSourceFlag(args: string[]): boolean | undefined {
   return undefined;
 }
 
-type TemplateKind = "app" | "launcher" | "sysui";
+type TemplateKind = "app" | "launcher" | "sysui" | "2d-game" | "native-game";
 
 function locateTemplateDir(kind: TemplateKind = "app"): string | null {
   const dirName =
@@ -89,7 +89,11 @@ function locateTemplateDir(kind: TemplateKind = "app"): string | null {
       ? "starter-launcher"
       : kind === "sysui"
         ? "starter-sysui"
-        : "starter-strip-app";
+        : kind === "2d-game"
+          ? "starter-2d-game"
+          : kind === "native-game"
+            ? "starter-native-game"
+            : "starter-strip-app";
   const cliDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(cliDir, "../../../templates", dirName),
@@ -101,10 +105,22 @@ function locateTemplateDir(kind: TemplateKind = "app"): string | null {
   return null;
 }
 
+function locateNativeSdkDir(): string | null {
+  const cliDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(cliDir, "../../../native"),
+    path.resolve(cliDir, "../../native"),
+  ];
+  for (const cand of candidates) {
+    if (fs.existsSync(path.join(cand, "include/openfalcon_game.h"))) return cand;
+  }
+  return null;
+}
+
 function copyTemplateRecursive(src: string, dest: string) {
   fs.mkdirSync(dest, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-    if (ent.name === "node_modules" || ent.name === "dist" || ent.name.endsWith(".amr")) {
+    if (ent.name === "node_modules" || ent.name === "dist" || ent.name === "build" || ent.name.endsWith(".amr")) {
       continue;
     }
     const s = path.join(src, ent.name);
@@ -121,9 +137,9 @@ Usage:
   falcon <command> [options]
 
 Commands:
-  create <dir> [options]              Create a new OpenFalcon MiniApp / Launcher / SysUI project
-                                        [--template app|launcher|sysui] [--name <appName>]
-                                        [--appid <appid>] [--open-source | --closed-source]
+  create <dir> [options]              Create a new OpenFalcon MiniApp / Game / Launcher / SysUI project
+                                        [--template app|2d-game|native-game|launcher|sysui]
+                                        [--name <appName>] [--appid <appid>] [--open-source | --closed-source]
   init [--cwd <dir>] [options]        Configure openfalcon.openSource in manifest.json
                                         [--open-source | --closed-source]
   profiles                            List built-in dictionary pen hardware presets
@@ -179,7 +195,11 @@ async function runCli() {
         ? "launcher"
         : rawTpl === "sysui"
           ? "sysui"
-          : "app";
+          : rawTpl === "2d-game" || rawTpl === "game"
+            ? "2d-game"
+            : rawTpl === "native-game" || rawTpl === "native"
+              ? "native-game"
+              : "app";
     const tplDir = locateTemplateDir(tplKind);
     if (!tplDir) {
       console.error(`[falcon] Could not locate template '${tplKind}'.`);
@@ -217,21 +237,45 @@ async function runCli() {
     fs.writeFileSync(mfPath, JSON.stringify(mf, null, 2) + "\n");
 
     const pkgPath = path.join(targetDir, "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    pkg.name = path.basename(targetDir).toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "openfalcon-app";
-    const sdkRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-    const relFromSdk = path.relative(sdkRoot, targetDir);
-    const insideWorkspace = relFromSdk !== "" && !relFromSdk.startsWith("..") && !path.isAbsolute(relFromSdk);
-    if (!insideWorkspace) {
-      for (const sec of ["dependencies", "devDependencies"] as const) {
-        if (pkg[sec]) {
-          for (const [k, v] of Object.entries(pkg[sec])) {
-            if (v === "workspace:*") pkg[sec][k] = "^0.1.0";
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      pkg.name = path.basename(targetDir).toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "openfalcon-app";
+      const sdkRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+      const relFromSdk = path.relative(sdkRoot, targetDir);
+      const insideWorkspace = relFromSdk !== "" && !relFromSdk.startsWith("..") && !path.isAbsolute(relFromSdk);
+      if (!insideWorkspace) {
+        for (const sec of ["dependencies", "devDependencies"] as const) {
+          if (pkg[sec]) {
+            for (const [k, v] of Object.entries(pkg[sec])) {
+              if (v === "workspace:*") pkg[sec][k] = "^0.1.0";
+            }
           }
         }
       }
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
     }
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+
+    if (tplKind === "native-game") {
+      const nativeDir = locateNativeSdkDir();
+      if (nativeDir) {
+        const dstInc = path.join(targetDir, "third_party/openfalcon/include");
+        const dstCompat = path.join(targetDir, "third_party/openfalcon/compat");
+        fs.mkdirSync(dstInc, { recursive: true });
+        fs.mkdirSync(dstCompat, { recursive: true });
+        fs.copyFileSync(
+          path.join(nativeDir, "include/openfalcon_game.h"),
+          path.join(dstInc, "openfalcon_game.h")
+        );
+        const compatSrc = path.join(nativeDir, "compat/glibc_229_compat.cpp");
+        if (fs.existsSync(compatSrc)) {
+          fs.copyFileSync(compatSrc, path.join(dstCompat, "glibc_229_compat.cpp"));
+        }
+      }
+      const buildSh = path.join(targetDir, "tools/build-amr.sh");
+      if (fs.existsSync(buildSh)) {
+        fs.chmodSync(buildSh, 0o755);
+      }
+    }
 
     console.log(
       `\x1b[32m[falcon]\x1b[0m Created project '${appName}' (${appid}) at ${targetDir} (openSource=${openSource})`
